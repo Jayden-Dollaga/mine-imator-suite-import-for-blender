@@ -77,6 +77,9 @@ DEFAULTS = {
     'TEXTURE_OBJ': None, 'TEXTURE_MATERIAL_OBJ': None, 'TEXTURE_NORMAL_OBJ': None,
     'ITEM_SLOT': 0, 'CUSTOM_ITEM_SLOT': 0.0,
     'TRANSITION': 'linear',
+    # Mine-imator's cubic Bezier transition control points (tl_value_default).
+    'EASE_IN_X': 1.0, 'EASE_IN_Y': 0.0,
+    'EASE_OUT_X': 0.0, 'EASE_OUT_Y': 1.0,
     'TEXT': '',
     'CAM_FOV': 45.0,
     'LIGHT_COLOR': WHITE, 'LIGHT_STRENGTH': 1.0, 'LIGHT_RANGE': 250.0,
@@ -271,6 +274,38 @@ def ease(func, x):
             return (1 - _bounce_out(1 - x * 2)) * 0.5
         return _bounce_out(x * 2 - 1) * 0.5 + 0.5
     return x
+
+
+def _bezier_cubic(p0, p1, p2, p3, t):
+    """Evaluate one component of a cubic Bezier curve."""
+    omt = 1.0 - t
+    return (omt * omt * omt * p0 +
+            3.0 * omt * omt * t * p1 +
+            3.0 * omt * t * t * p2 +
+            t * t * t * p3)
+
+
+def ease_bezier(x, in_x, in_y, out_x, out_y):
+    """Match Mine-imator's ease_bezier_curve() binary-search evaluator."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+
+    lower, upper = 0.0, 1.0
+    t = 0.5
+    curve_x = _bezier_cubic(0.0, in_x, out_x, 1.0, t)
+    for _ in range(10):
+        if abs(x - curve_x) < 0.001:
+            break
+        if x > curve_x:
+            lower = t
+        else:
+            upper = t
+        t = (lower + upper) * 0.5
+        curve_x = _bezier_cubic(0.0, in_x, out_x, 1.0, t)
+
+    return _bezier_cubic(0.0, in_y, out_y, 1.0, t)
 
 
 def interpolate(key, p, a, b):
@@ -507,7 +542,17 @@ class Timeline:
             return cur.values
         span = nxt.position - cur.position
         p = (frame - cur.position) / span if span > 0 else 1.0
-        p = ease(cur.values.get('TRANSITION', 'linear'), p)
+        transition = str(cur.values.get('TRANSITION', 'linear') or 'linear').lower()
+        if transition == 'bezier':
+            p = ease_bezier(
+                p,
+                float(cur.values.get('EASE_IN_X', 1.0) if cur.values.get('EASE_IN_X') is not None else 1.0),
+                float(cur.values.get('EASE_IN_Y', 0.0) if cur.values.get('EASE_IN_Y') is not None else 0.0),
+                float(cur.values.get('EASE_OUT_X', 0.0) if cur.values.get('EASE_OUT_X') is not None else 0.0),
+                float(cur.values.get('EASE_OUT_Y', 1.0) if cur.values.get('EASE_OUT_Y') is not None else 1.0),
+            )
+        else:
+            p = ease(transition, p)
         out = {}
         a, b = cur.values, nxt.values
         for k in a:
