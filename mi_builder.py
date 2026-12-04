@@ -209,13 +209,14 @@ class MaterialLib:
             return self.cache[key]
         img = self.textures.image(key.tex) if key.tex else None
         normal_img = self.textures.image(key.normal_tex) if key.normal_tex else None
+        material_img = self.textures.image(key.material_tex) if key.material_tex else None
         base = os.path.splitext(img.name)[0] if img else 'color'
         mat = bpy.data.materials.new('%s_%s' % (self.prefix, base))
-        self._setup(mat, key, img, normal_img)
+        self._setup(mat, key, img, normal_img, material_img)
         self.cache[key] = mat
         return mat
 
-    def _setup(self, mat, key, img, normal_img=None):
+    def _setup(self, mat, key, img, normal_img=None, material_img=None):
         try:
             mat.use_nodes = True
         except AttributeError:
@@ -359,6 +360,75 @@ class MaterialLib:
             else:
                 s_alpha.default_value = key.alpha
 
+        mapped_emissive_strength = None
+        if material_img is not None and key.material_format in (1, 2):
+            # Mine-imator material maps: 1 = SEUS, 2 = LabPBR.
+            # These channels are linear data, so isolate them in a Non-Color
+            # image datablock rather than changing a shared base-color image.
+            material_image = material_img.copy()
+            material_image.name = material_img.name + "_MI_Material"
+            try:
+                material_image.colorspace_settings.name = 'Non-Color'
+            except (AttributeError, TypeError):
+                pass
+            material_node = nodes.new('ShaderNodeTexImage')
+            material_node.image = material_image
+            material_node.interpolation = 'Closest'
+            material_node.extension = 'REPEAT' if key.repeat else 'EXTEND'
+            material_node.location = (-900, -850)
+            separate = nodes.new('ShaderNodeSeparateColor')
+            separate.mode = 'RGB'
+            separate.location = (-650, -850)
+            links.new(material_node.outputs['Color'], separate.inputs['Color'])
+
+            red = separate.outputs['Red']
+            green = separate.outputs['Green']
+            blue = separate.outputs['Blue']
+            one_minus_red = nodes.new('ShaderNodeMath')
+            one_minus_red.operation = 'SUBTRACT'
+            one_minus_red.inputs[0].default_value = 1.0
+            links.new(red, one_minus_red.inputs[1])
+            if key.material_format == 2:
+                rough_map = nodes.new('ShaderNodeMath')
+                rough_map.operation = 'POWER'
+                links.new(one_minus_red.outputs[0], rough_map.inputs[0])
+                rough_map.inputs[1].default_value = 2.0
+                metal_map = nodes.new('ShaderNodeMath')
+                metal_map.operation = 'GREATER_THAN'
+                links.new(green, metal_map.inputs[0])
+                metal_map.inputs[1].default_value = 0.898
+                alpha_less_one = nodes.new('ShaderNodeMath')
+                alpha_less_one.operation = 'LESS_THAN'
+                links.new(material_node.outputs['Alpha'], alpha_less_one.inputs[0])
+                alpha_less_one.inputs[1].default_value = 1.0
+                alpha_scaled = nodes.new('ShaderNodeMath')
+                alpha_scaled.operation = 'DIVIDE'
+                links.new(material_node.outputs['Alpha'], alpha_scaled.inputs[0])
+                alpha_scaled.inputs[1].default_value = 0.9961
+                emissive_map = nodes.new('ShaderNodeMath')
+                emissive_map.operation = 'MULTIPLY'
+                links.new(alpha_less_one.outputs[0], emissive_map.inputs[0])
+                links.new(alpha_scaled.outputs[0], emissive_map.inputs[1])
+            else:
+                rough_map = one_minus_red
+                metal_map = green
+                emissive_map = blue
+
+            if s_rough is not None:
+                links.new(rough_map.outputs[0], s_rough)
+            if s_metal is not None:
+                links.new(metal_map.outputs[0], s_metal)
+            if s_estr is not None and key.emissive > 0:
+                emissive_strength = nodes.new('ShaderNodeMath')
+                emissive_strength.operation = 'MULTIPLY'
+                links.new(emissive_map.outputs[0], emissive_strength.inputs[0])
+                emissive_strength.inputs[1].default_value = key.emissive
+                mapped_emissive_strength = emissive_strength.outputs[0]
+            try:
+                material_image.pack()
+            except RuntimeError:
+                pass
+
         if normal_img is not None and s_normal is not None:
             # Normal maps are data, not display color. Use a separate image
             # datablock so a texture reused as base color keeps its sRGB setting.
@@ -387,7 +457,10 @@ class MaterialLib:
                 s_ecol.default_value = (cur[0], cur[1], cur[2], 1.0)
             else:
                 links.new(cur, s_ecol)
-            s_estr.default_value = key.emissive
+            if mapped_emissive_strength is not None:
+                links.new(mapped_emissive_strength, s_estr)
+            else:
+                s_estr.default_value = key.emissive
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +573,20 @@ class Importer:
         rid = st.inherit.get('TEXTURE_NORMAL_OBJ')
         return self.res_texref(rid) if rid is not None and str(rid).lower() != 'none' else None
 
+    def material_tex_info(self, st):
+        """Return the inherited material-map image reference and its Mine-imator format."""
+        rid = st.inherit.get('TEXTURE_MATERIAL_OBJ')
+        if rid is None or str(rid).lower() == 'none':
+            return None, 0
+        resource = self.project.resource(rid)
+        if resource is None:
+            return None, 0
+        try:
+            material_format = int(resource.data.get('material_format', 0) or 0)
+        except (TypeError, ValueError):
+            material_format = 0
+        return self.res_texref(rid), material_format
+
     def res_texref(self, rid):
         res = self.project.resource(rid)
         if res is None:
@@ -556,6 +643,7 @@ class Importer:
             return None
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         normal_tex = self.normal_texref(st)
+        material_tex, material_format = self.material_tex_info(st)
         has_ov, override = self.tex_override(st)
         if not has_ov and temp is not None and temp.model_tex:
             override = self.res_texref(temp.model_tex)
@@ -614,7 +702,7 @@ class Importer:
                 color = geo._color_mul(color, temp.model_blend_color)
             color = geo._color_mul(color, mul)
             mix_c, mix_p = (mixc, mixp) if mixp > 0 else (shape.color_mix, shape.color_mix_percent)
-            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
+            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
             px, py, pz = shape.position
             for p in sp:
                 p.verts = [(v[0] + px, v[1] + py, v[2] + pz) for v in p.verts]
@@ -626,10 +714,11 @@ class Importer:
         polys = geo.gen_primitive(temp)
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         normal_tex = self.normal_texref(st)
+        material_tex, material_format = self.material_tex_info(st)
         has_ov, texref = self.tex_override(st)
         if not has_ov and temp.shape_tex:
             texref = self.res_texref(temp.shape_tex)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
         for p in polys:
             p.mat = key
         return polys
@@ -637,6 +726,7 @@ class Importer:
     def geo_item(self, tl, st, temp):
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         normal_tex = self.normal_texref(st)
+        material_tex, material_format = self.material_tex_info(st)
         sheet = None
         texref = None
         slot = temp.item_slot
@@ -666,7 +756,7 @@ class Importer:
             return None
         w, h, fn = a
         polys = geo.gen_item(w, h, fn, temp.item_3d, sheet, slot)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
         for p in polys:
             p.mat = key
         return polys
@@ -680,6 +770,7 @@ class Importer:
             return None
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         normal_tex = self.normal_texref(st)
+        material_tex, material_format = self.material_tex_info(st)
         bg = self.project.background
         grass = mi_data.parse_color(bg.get('grass_color'), (0.57, 0.74, 0.35))
         foliage = mi_data.parse_color(bg.get('foliage_color'), (0.47, 0.67, 0.19))
@@ -708,7 +799,7 @@ class Importer:
                 p = self.assets.texture_path(texname)
                 texref = ('mc', p) if p else None
             color = geo._color_mul(mul, tint) if tint else mul
-            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
+            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
             for ix in range(rx):
                 for iy in range(ry):
                     for iz in range(rz):
