@@ -75,6 +75,22 @@ class SourceTrackTests(unittest.TestCase):
         self.assertTrue(all(t.timeline_id == "timeline-1" for t in tracks))
         self.assertEqual(mi_animation.timeline_tracks(FakeProject(), "missing"), ())
 
+    def test_named_transitions_map_to_native_blender_easing(self):
+        cases = {
+            "linear": ("LINEAR", "AUTO"),
+            "instant": ("CONSTANT", "AUTO"),
+            "Ease In Quad": ("QUAD", "EASE_IN"),
+            "Ease Out Cubic": ("CUBIC", "EASE_OUT"),
+            "Ease In & Out Sine": ("SINE", "EASE_IN_OUT"),
+            "Ease In Elastic": ("ELASTIC", "EASE_IN"),
+            "Ease Out Bounce": ("BOUNCE", "EASE_OUT"),
+            "Bezier": ("BEZIER", "AUTO"),
+            "unrecognized": ("LINEAR", "AUTO"),
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(mi_animation.blender_interpolation(source), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
