@@ -1,0 +1,1389 @@
+{
+	"name": "Karu Model V1 (Male)",
+	"texture": "KaruFX No Face.png",
+	"texture_size": [ 64, 64 ],
+	"parts": [
+		{
+			"name": "Model",
+			"position": [ 0, 0, 0 ],
+			"show_position": 1,
+			"parts": [
+				{
+					"name": "Body",
+					"position": [ 0, 12, 0 ],
+					"bend": {
+						"offset": 6,
+						"size": 10,
+						"part": "upper",
+						"axis": [ "x", "y", "z" ]
+					},
+					"shapes": [
+						{
+							"type": "block",
+							"texture": "KaruFX No Face.png",
+							"texture_size": [ 64, 64 ],
+							"from": [ -4, 0, -2 ],
+							"to": [ 4, 12, 2 ],
+							"uv": [ 20, 20 ]
+						},
+						{
+							"type": "plane",
+							"texture": "KaruFX No Face.png",
+							"texture_size": [ 64, 64 ],
+							"from": [ -4, 0, 10 ],
+							"to": [ 4, 12, 10 ],
+							"uv": [ 20, 36 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"texture": "KaruFX No Face.png",
+							"texture_size": [ 64, 64 ],
+							"from": [ -2, 2, 0 ],
+							"to": [ 2, 14, 0 ],
+							"uv": [ 28, 36 ],
+							"position": [ 4, -2, 0 ],
+							"rotation": [ 0, 90, 0 ],
+							"scale": [ 1, 1, 0.3 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"texture": "KaruFX No Face.png",
+							"texture_size": [ 64, 64 ],
+							"from": [ -2, 2, 0 ],
+							"to": [ 2, 14, 0 ],
+							"uv": [ 16, 36 ],
+							"position": [ -4, -2, 0 ],
+							"rotation": [ 0, -90, 0 ],
+							"scale": [ 1, 1, 0.3 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"texture": "KaruFX No Face.png",
+							"texture_size": [ 64, 64 ],
+							"from": [ -4, 2, 0 ],
+							"to": [ 4, 14, 0 ],
+							"uv": [ 32, 36 ],
+							"position": [ 0, -2, -2 ],
+							"rotation": [ 0, -180, 0 ],
+							"scale": [ 1, 1, 0.3 ],
+							"3d": true
+						}
+					],
+					"parts": [
+						{
+							"name": "Head",
+							"position": [ 0, 12.42884, 0 ],
+							"shapes": [
+								{
+									"type": "block",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -4, 0, -4 ],
+									"to": [ 4, 8, 4 ],
+									"uv": [ 8, 8 ]
+								}
+							],
+							"parts": [
+								{
+									"name": "Neck",
+									"position": [ 0, 0, 0 ],
+									"shapes": [
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -1, -2, -0.5 ],
+											"to": [ 1, 2, -0.5 ],
+											"uv": [ 23, 17 ],
+											"scale": [ 1, 1, 2 ],
+											"3d": true
+										}
+									]
+								},
+								{
+									"name": "Hair",
+									"position": [ 0, 7.5, 4.25 ],
+									"bend": {
+										"offset": 0,
+										"inherit_bend": 1,
+										"part": "lower",
+										"axis": [ "x", "z" ],
+										"direction_min": [ -35, -180 ],
+										"direction_max": [ 0, 180 ]
+									},
+									"shapes": [
+										{
+											"type": "plane",
+											"from": [ -4, -0.5, -0.5 ],
+											"to": [ 4, 0.5, -0.5 ],
+											"uv": [ 40, 8 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										}
+									],
+									"parts": [
+										{
+											"name": "Hair (1)",
+											"position": [ 0, -1, 0 ],
+											"bend": {
+												"offset": 0,
+												"inherit_bend": 1,
+												"part": "lower",
+												"axis": [ "x", "z" ]
+											},
+											"shapes": [
+												{
+													"type": "plane",
+													"from": [ -4, -0.5, -0.5 ],
+													"to": [ 4, 0.5, -0.5 ],
+													"uv": [ 40, 9 ],
+													"scale": [ 1, 1, 0.5 ],
+													"3d": true
+												}
+											],
+											"parts": [
+												{
+													"name": "Hair (2)",
+													"position": [ 0, -1, 0 ],
+													"bend": {
+														"offset": 0,
+														"inherit_bend": 1,
+														"part": "lower",
+														"axis": [ "x", "z" ]
+													},
+													"shapes": [
+														{
+															"type": "plane",
+															"from": [ -4, -0.5, -0.5 ],
+															"to": [ 4, 0.5, -0.5 ],
+															"uv": [ 40, 10 ],
+															"scale": [ 1, 1, 0.5 ],
+															"3d": true
+														}
+													],
+													"parts": [
+														{
+															"name": "Hair (3)",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": 0,
+																"inherit_bend": 1,
+																"part": "lower",
+																"axis": [ "x", "z" ]
+															},
+															"shapes": [
+																{
+																	"type": "plane",
+																	"from": [ -4, -0.5, -0.5 ],
+																	"to": [ 4, 0.5, -0.5 ],
+																	"uv": [ 40, 11 ],
+																	"scale": [ 1, 1, 0.5 ],
+																	"3d": true
+																}
+															],
+															"parts": [
+																{
+																	"name": "Hair (4)",
+																	"position": [ 0, -1, 0 ],
+																	"bend": {
+																		"offset": 0,
+																		"inherit_bend": 1,
+																		"part": "lower",
+																		"axis": [ "x", "z" ]
+																	},
+																	"shapes": [
+																		{
+																			"type": "plane",
+																			"from": [ -4, -0.5, -0.5 ],
+																			"to": [ 4, 0.5, -0.5 ],
+																			"uv": [ 40, 12 ],
+																			"scale": [ 1, 1, 0.5 ],
+																			"3d": true
+																		}
+																	],
+																	"parts": [
+																		{
+																			"name": "Hair (5)",
+																			"position": [ 0, -1, 0 ],
+																			"bend": {
+																				"offset": 0,
+																				"inherit_bend": 1,
+																				"part": "lower",
+																				"axis": [ "x", "z" ]
+																			},
+																			"shapes": [
+																				{
+																					"type": "plane",
+																					"from": [ -4, -0.5, -0.5 ],
+																					"to": [ 4, 0.5, -0.5 ],
+																					"uv": [ 40, 13 ],
+																					"scale": [ 1, 1, 0.5 ],
+																					"3d": true
+																				}
+																			],
+																			"parts": [
+																				{
+																					"name": "Hair (6)",
+																					"position": [ 0, -1, 0 ],
+																					"bend": {
+																						"offset": 0,
+																						"inherit_bend": 1,
+																						"part": "lower",
+																						"axis": [ "x", "z" ]
+																					},
+																					"shapes": [
+																						{
+																							"type": "plane",
+																							"from": [ -4, -0.5, -0.5 ],
+																							"to": [ 4, 0.5, -0.5 ],
+																							"uv": [ 40, 14 ],
+																							"scale": [ 1, 1, 0.5 ],
+																							"3d": true
+																						}
+																					],
+																					"parts": [
+																						{
+																							"name": "Hair (7)",
+																							"position": [ 0, -1, 0 ],
+																							"bend": {
+																								"offset": 0,
+																								"inherit_bend": 1,
+																								"part": "lower",
+																								"axis": [ "x", "z" ]
+																							},
+																							"shapes": [
+																								{
+																									"type": "plane",
+																									"from": [ -4, -0.5, -0.5 ],
+																									"to": [ 4, 0.5, -0.5 ],
+																									"uv": [ 40, 15 ],
+																									"scale": [ 1, 1, 0.5 ],
+																									"3d": true
+																								}
+																							]
+																						}
+																					]
+																				}
+																			]
+																		}
+																	]
+																}
+															]
+														}
+													]
+												}
+											]
+										}
+									]
+								},
+								{
+									"name": "Hat",
+									"position": [ 0, 0, 0 ],
+									"shapes": [
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -4, -3.5, -1 ],
+											"to": [ 4, 4.5, -1 ],
+											"uv": [ 40, 0 ],
+											"position": [ 0, 8.5, 0.5 ],
+											"rotation": [ -90, 0, 0 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -3.5, -3.5, -1 ],
+											"to": [ 4.5, 4.5, -1 ],
+											"uv": [ 32, 8 ],
+											"position": [ -4.5, 3.5, -0.5 ],
+											"rotation": [ 0, -90, 0 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -3.5, -3.5, -1 ],
+											"to": [ 4.5, 4.5, -1 ],
+											"uv": [ 48, 8 ],
+											"position": [ 4.5, 3.5, 0.5 ],
+											"rotation": [ 180, -90, 180 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -4, -6, -1 ],
+											"to": [ 4, 2, -1 ],
+											"uv": [ 56, 8 ],
+											"position": [ 0, 6, -4.5 ],
+											"rotation": [ 180, 0, 180 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -4, -4, 0 ],
+											"to": [ 4, 4, 0 ],
+											"uv": [ 48, 0 ],
+											"rotation": [ 90, 0, 180 ],
+											"scale": [ 1, 1, 0.5 ],
+											"3d": true
+										}
+									]
+								}
+							]
+						},
+						{
+							"name": "Right arm",
+							"position": [ -6, 9, 0 ],
+							"bend": {
+								"offset": -4,
+								"part": "lower",
+								"axis": "x",
+								"direction_min": 0,
+								"invert": true
+							},
+							"shapes": [
+								{
+									"type": "block",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, -2 ],
+									"to": [ 2, 2, 2 ],
+									"uv": [ 44, 20 ]
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 40, 36 ],
+									"rotation": [ 0, -90, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 44, 36 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 48, 36 ],
+									"rotation": [ 0, 90, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 52, 36 ],
+									"rotation": [ 0, 180, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -2, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 44, 32 ],
+									"rotation": [ -90, 0, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								}
+							],
+							"parts": [
+								{
+									"name": "R_Wrist",
+									"position": [ 0, -6, 0 ],
+									"bend": {
+										"offset": -2,
+										"part": "lower",
+										"axis": [ "x", "z" ],
+										"direction_min": [ -45, -45 ],
+										"direction_max": [ 45, 45 ]
+									},
+									"shapes": [
+										{
+											"type": "block",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -3, -2 ],
+											"to": [ 2, 0, 2 ],
+											"uv": [ 44, 28 ]
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 44, 44 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 48, 44 ],
+											"rotation": [ 0, -90, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 52, 44 ],
+											"rotation": [ 0, 180, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 40, 44 ],
+											"rotation": [ 0, 90, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										}
+									],
+									"parts": [
+										{
+											"name": "R_Fingers",
+											"position": [ 0, -3, 0 ],
+											"shapes": [
+												{
+													"type": "plane",
+													"from": [ -2, -2, -0.001 ],
+													"to": [ 2, 2, -0.001 ],
+													"uv": [ 48, 16 ],
+													"rotation": [ -90, 0, 0 ]
+												}
+											],
+											"parts": [
+												{
+													"name": "Index_R",
+													"position": [ -1.5, 0, 1.5 ],
+													"rotation": [ -360, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 49, 17 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Index_Bend_R",
+															"color_inherit": 0,
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 49, 17 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Middle_R",
+													"position": [ -1.5, 0, 0.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 49, 17 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Middle_Bend_R",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 49, 17 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Ring_R",
+													"position": [ -1.5, 0, -0.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 49, 17 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Ring_Bend_R",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 49, 17 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Little_R",
+													"position": [ -1.5, 0, -1.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 49, 17 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Little_Bend_R",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_min": -90,
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 49, 17 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Thumb_R",
+													"position": [ 1.5, 0, 1.5 ],
+													"rotation": [ 0, 180, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -1, -0.5 ],
+															"to": [ 0.5, 1, 0.5 ],
+															"uv": [ 49, 17 ],
+															"position": [ 0, -1, 0 ]
+														}
+													]
+												}
+											]
+										},
+										{
+											"name": "No Fingers mode (R)",
+											"position": [ 0, -3, 0 ],
+											"shapes": [
+												{
+													"type": "plane",
+													"texture": "KaruFX No Face.png",
+													"texture_size": [ 64, 64 ],
+													"from": [ -2, -2, -1 ],
+													"to": [ 2, 2, -1 ],
+													"uv": [ 48, 16 ],
+													"rotation": [ -90, 0, 0 ],
+													"3d": true
+												}
+											]
+										}
+									]
+								}
+							]
+						},
+						{
+							"name": "Left arm",
+							"position": [ 6, 9, 0 ],
+							"bend": {
+								"offset": -4,
+								"part": "lower",
+								"axis": "x",
+								"direction_min": 0,
+								"invert": true
+							},
+							"shapes": [
+								{
+									"type": "block",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, -2 ],
+									"to": [ 2, 2, 2 ],
+									"uv": [ 36, 52 ]
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 48, 52 ],
+									"rotation": [ 0, -90, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 52, 52 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 56, 52 ],
+									"rotation": [ 0, 90, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -6, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 60, 52 ],
+									"rotation": [ 0, 180, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"texture": "KaruFX No Face.png",
+									"texture_size": [ 64, 64 ],
+									"from": [ -2, -2, 10 ],
+									"to": [ 2, 2, 10 ],
+									"uv": [ 52, 48 ],
+									"rotation": [ -90, 0, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								}
+							],
+							"parts": [
+								{
+									"name": "L_Wrist",
+									"position": [ 0, -6, 0 ],
+									"bend": {
+										"offset": -2,
+										"part": "lower",
+										"axis": [ "x", "z" ],
+										"direction_min": [ -45, -45 ],
+										"direction_max": [ 45, 45 ]
+									},
+									"shapes": [
+										{
+											"type": "block",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -3, -2 ],
+											"to": [ 2, 0, 2 ],
+											"uv": [ 36, 60 ]
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, 1, -11 ],
+											"to": [ 2, 5, -11 ],
+											"uv": [ 52, 60 ],
+											"position": [ 0, -5, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 56, 60 ],
+											"rotation": [ 0, -90, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 60, 60 ],
+											"rotation": [ 0, 180, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										},
+										{
+											"type": "plane",
+											"texture": "KaruFX No Face.png",
+											"texture_size": [ 64, 64 ],
+											"from": [ -2, -4, -11 ],
+											"to": [ 2, 0, -11 ],
+											"uv": [ 48, 60 ],
+											"rotation": [ 0, 90, 0 ],
+											"scale": [ 1, 1, 0.2 ],
+											"3d": true
+										}
+									],
+									"parts": [
+										{
+											"name": "L_Fingers",
+											"position": [ 0, -3, 0 ],
+											"rotation": [ 0, -180, 0 ],
+											"shapes": [
+												{
+													"type": "plane",
+													"from": [ -2, -2, -0.001 ],
+													"to": [ 2, 2, -0.001 ],
+													"uv": [ 40, 48 ],
+													"rotation": [ -90, 0, 0 ]
+												}
+											],
+											"parts": [
+												{
+													"name": "Index_L",
+													"position": [ -1.5, 0, -1.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 41, 49 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Index_Bend_R (1)",
+															"mb_name": "Index_Bend_R",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_min": -90,
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 41, 49 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Middle_L",
+													"position": [ -1.5, 0, -0.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 41, 49 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Middle_Bend_L",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 41, 49 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Ring_L",
+													"position": [ -1.5, 0, 0.5 ],
+													"rotation": [ 0, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 41, 49 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Ring_Bend_L",
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 41, 49 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Little_L",
+													"position": [ -1.5, 0, 1.5 ],
+													"rotation": [ -360, 90, 0 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -0.5, -0.5 ],
+															"to": [ 0.5, 0.5, 0.5 ],
+															"uv": [ 41, 49 ],
+															"position": [ 0, -0.5, 0 ]
+														}
+													],
+													"parts": [
+														{
+															"name": "Little_Bend_L",
+															"color_inherit": 0,
+															"position": [ 0, -1, 0 ],
+															"bend": {
+																"offset": -0.5,
+																"part": "upper",
+																"axis": "x",
+																"direction_max": 0
+															},
+															"shapes": [
+																{
+																	"type": "block",
+																	"texture": "KaruFX No Face.png",
+																	"texture_size": [ 64, 64 ],
+																	"from": [ -0.5, -0.5, -0.5 ],
+																	"to": [ 0.5, 1.5, 0.5 ],
+																	"uv": [ 41, 49 ],
+																	"position": [ 0, -0.5, 0 ],
+																	"rotation": [ -180, 0, 0 ]
+																}
+															]
+														}
+													]
+												},
+												{
+													"name": "Thumb_L",
+													"position": [ 1.5, 0, -1.5 ],
+													"bend": {
+														"offset": -0.5,
+														"part": "lower",
+														"axis": "x",
+														"direction_min": -90,
+														"angle": -90
+													},
+													"shapes": [
+														{
+															"type": "block",
+															"texture": "KaruFX No Face.png",
+															"texture_size": [ 64, 64 ],
+															"from": [ -0.5, -1, -0.5 ],
+															"to": [ 0.5, 1, 0.5 ],
+															"uv": [ 41, 49 ],
+															"position": [ 0, -1, 0 ]
+														}
+													]
+												}
+											]
+										},
+										{
+											"name": "No Fingers mode (L)",
+											"position": [ 0, -3, 0 ],
+											"shapes": [
+												{
+													"type": "plane",
+													"texture": "KaruFX No Face.png",
+													"texture_size": [ 64, 64 ],
+													"from": [ -2, -2, -1 ],
+													"to": [ 2, 2, -1 ],
+													"uv": [ 40, 48 ],
+													"rotation": [ -90, 0, 0 ],
+													"3d": true
+												}
+											]
+										}
+									]
+								}
+							]
+						}
+					]
+				},
+				{
+					"name": "Right leg",
+					"texture": "KaruFX No Face.png",
+					"texture_size": [ 64, 64 ],
+					"position": [ -2, 12, 0 ],
+					"bend": {
+						"offset": -6,
+						"part": "lower",
+						"axis": "x",
+						"direction_min": 0
+					},
+					"shapes": [
+						{
+							"type": "block",
+							"from": [ -2, -8, -2 ],
+							"to": [ 2, 0, 2 ],
+							"uv": [ 4, 20 ]
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 0, 36 ],
+							"rotation": [ 0, -90, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 4, 36 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 8, 36 ],
+							"rotation": [ 0, 90, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 12, 36 ],
+							"rotation": [ 0, 180, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						}
+					],
+					"parts": [
+						{
+							"name": "R Ankle",
+							"position": [ 0, -8, 0 ],
+							"bend": {
+								"offset": -2,
+								"part": "lower",
+								"axis": [ "x", "z" ],
+								"direction_min": [ -40, -40 ],
+								"direction_max": [ 40, 40 ]
+							},
+							"shapes": [
+								{
+									"type": "block",
+									"from": [ -2, -4, -2 ],
+									"to": [ 2, 0, 2 ],
+									"uv": [ 4, 28 ]
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 0, 44 ],
+									"rotation": [ 0, 270, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 4, 44 ],
+									"rotation": [ 0, 360, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 8, 44 ],
+									"rotation": [ 0, 450, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 12, 44 ],
+									"rotation": [ 0, 540, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "block",
+									"from": [ -2, -3000, -2 ],
+									"to": [ 2, -2999, 2 ],
+									"uv": [ 4, 20 ],
+									"position": [ 0, -1, 0 ],
+									"scale": [ 1, 0.001, 1 ]
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -3005, -0.5 ],
+									"to": [ 2, -3001, -0.5 ],
+									"uv": [ 8, 32 ],
+									"position": [ 0, -1, 0 ],
+									"scale": [ 1, 0.001, 4 ],
+									"3d": true
+								}
+							]
+						}
+					]
+				},
+				{
+					"name": "Left leg",
+					"texture": "KaruFX No Face.png",
+					"texture_size": [ 64, 64 ],
+					"position": [ 2, 12, 0 ],
+					"bend": {
+						"offset": -6,
+						"part": "lower",
+						"axis": "x",
+						"direction_min": 0
+					},
+					"shapes": [
+						{
+							"type": "block",
+							"from": [ -2, -8, -2 ],
+							"to": [ 2, 0, 2 ],
+							"uv": [ 20, 52 ]
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 12, 52 ],
+							"rotation": [ 0, 180, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 8, 52 ],
+							"rotation": [ 0, 90, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 4, 52 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						},
+						{
+							"type": "plane",
+							"from": [ -2, -8, 10 ],
+							"to": [ 2, 0, 10 ],
+							"uv": [ 0, 52 ],
+							"rotation": [ 0, -90, 0 ],
+							"scale": [ 1, 1, 0.2 ],
+							"3d": true
+						}
+					],
+					"parts": [
+						{
+							"name": "L Ankle",
+							"position": [ 0, -8, 0 ],
+							"bend": {
+								"offset": -2,
+								"part": "lower",
+								"axis": [ "x", "z" ],
+								"direction_min": [ -40, -40 ],
+								"direction_max": [ 40, 40 ]
+							},
+							"shapes": [
+								{
+									"type": "block",
+									"from": [ -2, -4, -2 ],
+									"to": [ 2, 0, 2 ],
+									"uv": [ 20, 60 ]
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 0, 60 ],
+									"rotation": [ 0, 270, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 4, 60 ],
+									"rotation": [ 0, 360, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 8, 60 ],
+									"rotation": [ 0, 450, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -4, 10 ],
+									"to": [ 2, 0, 10 ],
+									"uv": [ 12, 60 ],
+									"rotation": [ 0, 540, 0 ],
+									"scale": [ 1, 1, 0.2 ],
+									"3d": true
+								},
+								{
+									"type": "block",
+									"from": [ -2, -3000, -2 ],
+									"to": [ 2, -2999, 2 ],
+									"uv": [ 20, 52 ],
+									"position": [ 0, -1, 0 ],
+									"scale": [ 1, 0.001, 1 ]
+								},
+								{
+									"type": "plane",
+									"from": [ -2, -3005, -0.5 ],
+									"to": [ 2, -3001, -0.5 ],
+									"uv": [ 8, 48 ],
+									"position": [ 0, -1, 0 ],
+									"scale": [ 1, 0.001, 4 ],
+									"3d": true
+								}
+							]
+						}
+					]
+				}
+			]
+		}
+	]
+}

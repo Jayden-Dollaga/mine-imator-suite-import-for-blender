@@ -1,0 +1,31 @@
+{
+	"name": "Tongue",
+	"texture": "Default texture.png",
+	"texture_size": [ 64, 64 ],
+	"parts": [
+		{
+			"name": "Bend",
+			"position": [ 0, 0, 0 ],
+			"bend": {
+				"part": "lower",
+				"axis": [ "y", "z" ],
+				"direction": [ "both", "both" ],
+				"invert": [ 0, 0 ],
+				"angle": [ 0, 0 ],
+				"offset": 0,
+				"size": 20
+			},
+			"shapes": [
+				{
+					"type": "plane",
+					"3d": true,
+					"from": [ -4, -12, -0.5 ],
+					"to": [ 3, 4, 7.5 ],
+					"rotation": [ 0, 0, 90 ],
+					"scale": [ 0.25, 0.725, 1.75 ],
+					"uv": [ 9, 0 ]
+				}
+			]
+		}
+	]
+}

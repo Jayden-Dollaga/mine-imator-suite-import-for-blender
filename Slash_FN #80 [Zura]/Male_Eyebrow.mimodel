@@ -1,0 +1,57 @@
+{
+	"name": "Eyebrows_Male",
+	"texture": "Default texture.png",
+	"texture_size": [ 64, 64 ],
+	"parts": [
+		{
+			"name": "R.Eyebrow",
+			"position": [ -2.5, 0, 0 ],
+			"rotation": [ 0, 0, 90 ],
+			"bend": {
+				"part": "lower",
+				"axis": "z",
+				"direction": "both",
+				"invert": 0,
+				"angle": 0,
+				"offset": 0,
+				"size": 10
+			},
+			"shapes": [
+				{
+					"type": "plane",
+					"3d": true,
+					"from": [ -3.5, -12, -0.5 ],
+					"to": [ 3.5, 4, 7.5 ],
+					"scale": [ 0.075, 0.1275, 0.25 ],
+					"uv": [ 35, 24 ]
+				}
+			]
+		},
+		{
+			"name": "L.Eyebrow",
+			"position": [ 2.5, 0, 0 ],
+			"rotation": [ 0, 180, -90 ],
+			"bend": {
+				"part": "lower",
+				"axis": "z",
+				"direction": "both",
+				"invert": 0,
+				"angle": 0,
+				"offset": 0,
+				"size": 10
+			},
+			"shapes": [
+				{
+					"description": "_2",
+					"type": "plane",
+					"3d": true,
+					"from": [ -3.5, -12, -0.5 ],
+					"to": [ 3.5, 4, 7.5 ],
+					"rotation": [ 0, 0, 180 ],
+					"scale": [ 0.075, 0.1275, 0.25 ],
+					"uv": [ 35, 24 ]
+				}
+			]
+		}
+	]
+}
