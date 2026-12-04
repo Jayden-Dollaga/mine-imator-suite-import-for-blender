@@ -340,12 +340,12 @@ class MIBRIDGE_PG_settings(PropertyGroup):
     )
     animation: BoolProperty(
         name="Import animation",
-        description="Bake the project's keyframes as object/bone animation (off = a single static pose)",
+        description="Import authored keyframes as native Blender animation when supported; use evaluator baking for complex rigs and hierarchy features (off = static pose)",
         default=True,
     )
     anim_step: IntProperty(
-        name="Step",
-        description="Frames between baked keyframes",
+        name="Fallback bake step",
+        description="Frames between evaluator-baked keys when native animation is not supported",
         default=1, min=1, max=50,
     )
     unit_scale: FloatProperty(
