@@ -21,18 +21,16 @@ class MatKey(tuple):
     __slots__ = ()
 
     def __new__(cls, tex=None, color=WHITE, alpha=1.0, emissive=0.0, mix=BLACK, mix_pct=0.0, add=BLACK, repeat=False,
-                cull=False, roughness=1.0, metallic=0.0):
+                cull=False):
         r = lambda c: tuple(round(float(v), 4) for v in c)
         return tuple.__new__(cls, (tex, r(color), round(float(alpha), 4), round(float(emissive), 4),
-                                   r(mix), round(float(mix_pct), 4), r(add), bool(repeat), bool(cull),
-                                   round(min(1.0, max(0.0, float(roughness))), 4),
-                                   round(min(1.0, max(0.0, float(metallic))), 4)))
+                                   r(mix), round(float(mix_pct), 4), r(add), bool(repeat), bool(cull)))
 
     def with_cull(self, cull):
         cull = bool(cull)
         if self[8] == cull:
             return self
-        return tuple.__new__(MatKey, self[:8] + (cull,) + self[9:])  # preserve PBR values
+        return tuple.__new__(MatKey, self[:8] + (cull,))  # valores ya redondeados
 
     tex = property(lambda s: s[0])
     color = property(lambda s: s[1])
@@ -43,8 +41,6 @@ class MatKey(tuple):
     add = property(lambda s: s[6])
     repeat = property(lambda s: s[7])
     cull = property(lambda s: s[8])
-    roughness = property(lambda s: s[9])
-    metallic = property(lambda s: s[10])
 
 
 class Poly:

@@ -1689,6 +1689,51 @@ class Importer:
         return False
     # -- animacion -----------------------------------------------------------
 
+    @staticmethod
+    def _set_baked_interpolation(owner):
+        """Use piecewise-linear transform samples and stepped visibility keys.
+
+        Mine-imator easing is evaluated before each sample is inserted. Linear
+        interpolation between those samples preserves the sampled trajectory;
+        Blender's default Bezier handles can otherwise reshape it and overshoot.
+        """
+        anim_data = getattr(owner, "animation_data", None)
+        action = getattr(anim_data, "action", None)
+        if action is None:
+            return
+
+        curves = []
+        legacy_curves = getattr(action, "fcurves", None)
+        if legacy_curves is not None:
+            curves.extend(list(legacy_curves))
+
+        # Blender 4.4+ layered actions (used by current Blender releases).
+        if not curves:
+            slot = getattr(anim_data, "action_slot", None)
+            if slot is not None:
+                for layer in getattr(action, "layers", ()):
+                    for strip in getattr(layer, "strips", ()):
+                        channelbag_fn = getattr(strip, "channelbag", None)
+                        if channelbag_fn is None:
+                            continue
+                        try:
+                            channelbag = channelbag_fn(slot)
+                        except (TypeError, RuntimeError):
+                            channelbag = None
+                        if channelbag is not None:
+                            curves.extend(list(getattr(channelbag, "fcurves", ())))
+
+        for curve in curves:
+            if curve.data_path in {"hide_viewport", "hide_render"}:
+                interpolation = "CONSTANT"
+            elif curve.data_path in {"location", "rotation_quaternion", "scale"}:
+                interpolation = "LINEAR"
+            else:
+                continue
+            for point in curve.keyframe_points:
+                point.interpolation = interpolation
+            curve.update()
+
     def bake_animation(self, scene):
         proj = self.project
         start, end = proj.frame_range()
@@ -1777,8 +1822,15 @@ class Importer:
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
                 last[tid] = vis
+        # The project evaluator already applied Mine-imator's easing at every
+        # sampled frame. Keep those samples exact instead of letting Blender's
+        # default Bezier handles reshape the motion between them.
+        for obj in self.objects.values():
+            self._set_baked_interpolation(obj)
+        for rig in self.rigs.values():
+            self._set_baked_interpolation(rig["obj"])
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
-        self.log("Animation baked: frames %d-%d" % (start, end))
+        self.log("Animation baked: frames %d-%d (source-evaluated samples)" % (start, end))
 
 
 def as_bool_num(v):
