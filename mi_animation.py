@@ -1,0 +1,90 @@
+"""Native animation data extraction for Mine-imator projects.
+
+This module deliberately does not depend on bpy. It preserves authored source
+keyframes and outgoing interpolation metadata so the Blender adapter can build
+editable Actions without first sampling every frame.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+
+INTERPOLATION_FIELDS = {
+    "TRANSITION", "EASE_IN_X", "EASE_IN_Y", "EASE_OUT_X", "EASE_OUT_Y",
+}
+
+
+@dataclass(frozen=True)
+class SourceKey:
+    """One authored Mine-imator keyframe value and its outgoing interpolation."""
+    frame: int
+    value: Any
+    transition: str
+    ease_in_x: float = 1.0
+    ease_in_y: float = 0.0
+    ease_out_x: float = 0.0
+    ease_out_y: float = 1.0
+
+
+@dataclass(frozen=True)
+class SourceTrack:
+    """A single Mine-imator property track belonging to one timeline."""
+    timeline_id: str
+    timeline_name: str
+    property_name: str
+    keys: tuple[SourceKey, ...]
+
+
+def _number(values, name, default):
+    value = values.get(name, default)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def extract_source_tracks(project):
+    """Return authored property tracks without evaluating intermediate frames.
+
+    Every keyframe stores a full value dictionary, so this function emits a
+    property value at each authored key position. Transition metadata belongs
+    to the segment leaving that key, matching Mine-imator's evaluator.
+    """
+    tracks = []
+    for timeline in project.order:
+        keyframes = getattr(timeline, "keyframes", ())
+        if not keyframes:
+            continue
+
+        property_names = set()
+        for keyframe in keyframes:
+            property_names.update(keyframe.values.keys())
+        property_names.difference_update(INTERPOLATION_FIELDS)
+
+        for property_name in sorted(property_names):
+            keys = []
+            for keyframe in keyframes:
+                values = keyframe.values
+                keys.append(SourceKey(
+                    frame=int(keyframe.position),
+                    value=values.get(property_name),
+                    transition=str(values.get("TRANSITION", "linear") or "linear").lower(),
+                    ease_in_x=_number(values, "EASE_IN_X", 1.0),
+                    ease_in_y=_number(values, "EASE_IN_Y", 0.0),
+                    ease_out_x=_number(values, "EASE_OUT_X", 0.0),
+                    ease_out_y=_number(values, "EASE_OUT_Y", 1.0),
+                ))
+            tracks.append(SourceTrack(
+                timeline_id=str(timeline.id),
+                timeline_name=str(timeline.name or timeline.type),
+                property_name=property_name,
+                keys=tuple(keys),
+            ))
+    return tuple(tracks)
+
+
+def timeline_tracks(project, timeline_id):
+    """Return all authored property tracks for one timeline."""
+    target = str(timeline_id)
+    return tuple(track for track in extract_source_tracks(project)
+                 if track.timeline_id == target)
