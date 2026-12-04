@@ -1857,48 +1857,50 @@ class Importer:
     # -- animacion -----------------------------------------------------------
 
     @staticmethod
-    def _set_baked_interpolation(owner):
-        """Use piecewise-linear transform samples and stepped visibility keys.
+    def _transition_at(timeline, frame):
+        """Return the outgoing Mine-imator transition active at a baked key."""
+        if timeline is None:
+            return "linear"
+        active = None
+        for key in timeline.keyframes:
+            if key.position <= frame:
+                active = key
+            else:
+                break
+        if active is None:
+            return "linear"
+        return active.values.get("TRANSITION", "linear")
 
-        Mine-imator easing is evaluated before each sample is inserted. Linear
-        interpolation between those samples preserves the sampled trajectory;
-        Blender's default Bezier handles can otherwise reshape it and overshoot.
+    @staticmethod
+    def _set_baked_interpolation(owner, timeline=None, bone_timelines=None):
+        """Keep evaluator-baked samples linear, but preserve instant holds.
+
+        Mine-imator easing has already been evaluated at sample time. Reapplying
+        Blender easing would distort that path. The exception is 'instant':
+        its outgoing segment must hold the left value until the next source key.
         """
         anim_data = getattr(owner, "animation_data", None)
         action = getattr(anim_data, "action", None)
         if action is None:
             return
 
-        curves = []
-        legacy_curves = getattr(action, "fcurves", None)
-        if legacy_curves is not None:
-            curves.extend(list(legacy_curves))
-
-        # Blender 4.4+ layered actions (used by current Blender releases).
-        if not curves:
-            slot = getattr(anim_data, "action_slot", None)
-            if slot is not None:
-                for layer in getattr(action, "layers", ()):
-                    for strip in getattr(layer, "strips", ()):
-                        channelbag_fn = getattr(strip, "channelbag", None)
-                        if channelbag_fn is None:
-                            continue
-                        try:
-                            channelbag = channelbag_fn(slot)
-                        except (TypeError, RuntimeError):
-                            channelbag = None
-                        if channelbag is not None:
-                            curves.extend(list(getattr(channelbag, "fcurves", ())))
-
+        curves = Importer._action_fcurves(owner)
         for curve in curves:
+            points = list(curve.keyframe_points)
             if curve.data_path in {"hide_viewport", "hide_render"}:
-                interpolation = "CONSTANT"
-            elif curve.data_path in {"location", "rotation_quaternion", "scale"}:
-                interpolation = "LINEAR"
-            else:
+                for point in points:
+                    point.interpolation = "CONSTANT"
+                curve.update()
                 continue
-            for point in curve.keyframe_points:
-                point.interpolation = interpolation
+
+            curve_timeline = timeline
+            if curve_timeline is None and bone_timelines and curve.data_path.startswith('pose.bones["'):
+                bone_name = curve.data_path.split('pose.bones["', 1)[1].split('"', 1)[0]
+                curve_timeline = bone_timelines.get(bone_name)
+
+            for point in points:
+                transition = Importer._transition_at(curve_timeline, point.co.x)
+                point.interpolation = mi_animation.baked_interpolation(transition)
             curve.update()
 
     def _can_import_native_animation(self):
@@ -2206,7 +2208,8 @@ class Importer:
                 # Compare against the last *inserted* key, not the previous
                 # evaluated frame. Comparing adjacent samples can suppress every
                 # key in a slow/eased motion when each per-frame delta is tiny.
-                changed = prev is None or (loc - prev[0]).length > 1e-6 or \
+                authored_key = f in tl.keyframe_positions()
+                changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                     rot.rotation_difference(prev[1]).angle > 1e-5 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
                 if changed:
@@ -2231,7 +2234,10 @@ class Importer:
                     prev = last_bone.get((root_id, n))
                     if prev is not None:
                         rot.make_compatible(prev[1])
-                    changed = prev is None or (loc - prev[0]).length > 1e-6 or \
+                    source_tid = next((tid for tid, spec in rig['bones'].items() if n in (spec[0], spec[1])), None)
+                    source_timeline = proj.timelines.get(source_tid) if source_tid else None
+                    authored_key = source_timeline is not None and f in source_timeline.keyframe_positions()
+                    changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                         rot.rotation_difference(prev[1]).angle > 1e-5 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
                     if changed:
@@ -2257,10 +2263,17 @@ class Importer:
         # The project evaluator already applied Mine-imator's easing at every
         # sampled frame. Keep those samples exact instead of letting Blender's
         # default Bezier handles reshape the motion between them.
-        for obj in self.objects.values():
-            self._set_baked_interpolation(obj)
+        for tid, obj in self.objects.items():
+            self._set_baked_interpolation(obj, proj.timelines.get(tid))
         for rig in self.rigs.values():
-            self._set_baked_interpolation(rig["obj"])
+            bone_timelines = {}
+            for tid, spec in rig["bones"].items():
+                timeline = proj.timelines.get(tid)
+                if timeline is not None:
+                    bone_timelines[spec[0]] = timeline
+                    if spec[1]:
+                        bone_timelines[spec[1]] = timeline
+            self._set_baked_interpolation(rig["obj"], bone_timelines=bone_timelines)
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
         self.animation_baked = True
         self.animation_mode = 'baked'
