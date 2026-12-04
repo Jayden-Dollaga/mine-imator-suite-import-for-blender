@@ -73,6 +73,7 @@ DEFAULTS = {
     'GLOW_COLOR': WHITE,
     'EMISSIVE': 0.0, 'METALLIC': 0.0, 'ROUGHNESS': 1.0,
     'SUBSURFACE': 0.0, 'SUBSURFACE_COLOR': WHITE,
+    'SUBSURFACE_RADIUS_RED': 1.0, 'SUBSURFACE_RADIUS_GREEN': 1.0, 'SUBSURFACE_RADIUS_BLUE': 1.0,
     'VISIBLE': 1.0,
     'TEXTURE_OBJ': None, 'TEXTURE_MATERIAL_OBJ': None, 'TEXTURE_NORMAL_OBJ': None,
     'ITEM_SLOT': 0, 'CUSTOM_ITEM_SLOT': 0.0,
@@ -523,6 +524,7 @@ class Timeline:
         # Surface inheritance controls material/normal maps and PBR scalars separately
         # from the base-color texture in Mine-imator.
         self.inherit_surface = as_bool(inh.get('surface'), True)
+        self.inherit_subsurface = as_bool(inh.get('subsurface'), True)
 
         self.scale_resize = as_bool(d.get('scale_resize'), False)
         self.rot_point_custom = as_bool(d.get('rot_point_custom'), False)
@@ -711,6 +713,8 @@ def _mimodel_as_project(path, model):
 
 INHERIT_KEYS = ('ALPHA', 'RGB_ADD', 'RGB_SUB', 'RGB_MUL', 'MIX_COLOR', 'MIX_PERCENT',
                 'EMISSIVE', 'METALLIC', 'ROUGHNESS', 'VISIBLE', 'BEND_ANGLE_X', 'BEND_ANGLE_Y', 'BEND_ANGLE_Z',
+                'SUBSURFACE', 'SUBSURFACE_COLOR', 'SUBSURFACE_RADIUS_RED',
+                'SUBSURFACE_RADIUS_GREEN', 'SUBSURFACE_RADIUS_BLUE',
                 'TEXTURE_OBJ', 'TEXTURE_MATERIAL_OBJ', 'TEXTURE_NORMAL_OBJ')
 
 
@@ -859,7 +863,7 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
         if ikd is not None:
             for k in ('BEND_ANGLE_X', 'BEND_ANGLE_Y', 'BEND_ANGLE_Z'):
                 vi[k] = (vi[k] or 0.0) * (1.0 - ikd[2])
-        inhalpha = inhcolor = inhvis = inhbend = inhtex = inhsurf = True
+        inhalpha = inhcolor = inhvis = inhbend = inhtex = inhsurf = inhsubsurf = True
         cur = tl
         while cur.parent:
             par = project.timelines[cur.parent]
@@ -876,6 +880,8 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
                 inhtex = False
             if not cur.inherit_surface or values[cur.id].get('TEXTURE_MATERIAL_OBJ') is not None:
                 inhsurf = False
+            if not cur.inherit_subsurface:
+                inhsubsurf = False
             if inhalpha:
                 vi['ALPHA'] = (vi['ALPHA'] or 0) * (pv.get('ALPHA', 1.0) or 0)
             if inhcolor:
@@ -901,6 +907,12 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
                 vi['METALLIC'] = min(1.0, max(0.0, (vi.get('METALLIC', 0.0) or 0.0) + (pv.get('METALLIC', 0.0) or 0.0)))
                 vi['ROUGHNESS'] = min(1.0, max(0.0, (vi.get('ROUGHNESS', 1.0) if vi.get('ROUGHNESS') is not None else 1.0) * (pv.get('ROUGHNESS', 1.0) if pv.get('ROUGHNESS') is not None else 1.0)))
                 vi['EMISSIVE'] = (vi.get('EMISSIVE', 0.0) or 0.0) + (pv.get('EMISSIVE', 0.0) or 0.0)
+            if inhsubsurf:
+                vi['SUBSURFACE'] = (vi.get('SUBSURFACE', 0.0) or 0.0) + (pv.get('SUBSURFACE', 0.0) or 0.0)
+                for channel in ('RED', 'GREEN', 'BLUE'):
+                    key = 'SUBSURFACE_RADIUS_' + channel
+                    vi[key] = min(1.0, max(0.0, (vi.get(key, 1.0) if vi.get(key) is not None else 1.0) * (pv.get(key, 1.0) if pv.get(key) is not None else 1.0)))
+                vi['SUBSURFACE_COLOR'] = _color_mul(vi.get('SUBSURFACE_COLOR', WHITE), pv.get('SUBSURFACE_COLOR', WHITE))
             cur = par
         if ikd is not None:
             vi['BEND_ANGLE_X'] = (vi['BEND_ANGLE_X'] or 0.0) + ikd[1] * ikd[2]
