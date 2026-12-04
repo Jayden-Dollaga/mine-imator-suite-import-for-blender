@@ -2114,7 +2114,28 @@ class Importer:
             curve.update()
 
     def _can_import_native_animation(self):
-        """Check whether Blender parenting can represent this scene's hierarchy."""
+        """Check whether Blender parenting and rotation channels can represent the scene."""
+        # Quaternion/native sparse curves encode orientation but discard winding:
+        # 0, 360 and 720 degrees can be the same orientation. Route such tracks
+        # through the frame-by-frame evaluator bake, where Euler continuity can
+        # retain the turns. This includes camera timelines in self.objects.
+        for timeline in self.project.order:
+            previous = None
+            for key in timeline.keyframes:
+                values = key.values
+                rotation = tuple(float(values.get(name, 0.0) or 0.0)
+                                 for name in ("ROT_X", "ROT_Y", "ROT_Z"))
+                if previous is not None and any(
+                    abs(rotation[i] - previous[i]) > 180.0 for i in range(3)
+                ):
+                    self.rotation_winding_bake = True
+                    self.log(
+                        "Using evaluator bake: multi-turn rotation on timeline %s requires continuous Euler sampling"
+                        % (timeline.name or timeline.id)
+                    )
+                    return False
+                previous = rotation
+        self.rotation_winding_bake = False
         if self.rigs or self.rig_meshes:
             return False
         for tid, link in self.links.items():
@@ -2355,7 +2376,9 @@ class Importer:
             return
         scene.frame_start = start
         scene.frame_end = end
-        step = self.opt.anim_step
+        # Winding must be sampled densely enough that Euler compatibility can
+        # follow each revolution instead of collapsing equivalent orientations.
+        step = 1 if getattr(self, "rotation_winding_bake", False) else self.opt.anim_step
         frames = list(range(start, end + 1, step))
         if frames[-1] != end:
             frames.append(end)
@@ -2406,12 +2429,11 @@ class Importer:
                     basis = Wd
                 loc, rot, sca = basis.decompose()
                 prev = last_transform.get(tid)
-                if obj.rotation_mode != 'QUATERNION':
-                    obj.rotation_mode = 'QUATERNION'
-                if prev is not None:
-                    rot.make_compatible(prev[1])
+                if obj.rotation_mode != 'XYZ':
+                    obj.rotation_mode = 'XYZ'
+                euler = rot.to_euler('XYZ', prev[1] if prev is not None else None)
                 obj.location = loc
-                obj.rotation_quaternion = rot
+                obj.rotation_euler = euler
                 obj.scale = sca
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
 
@@ -2420,13 +2442,13 @@ class Importer:
                 # key in a slow/eased motion when each per-frame delta is tiny.
                 authored_key = f in tl.keyframe_positions()
                 changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
-                    rot.rotation_difference(prev[1]).angle > 1e-5 or \
+                    (euler - prev[1]).length > 1e-5 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
                 if changed:
                     obj.keyframe_insert('location', frame=f)
                     obj.keyframe_insert('rotation_quaternion', frame=f)
                     obj.keyframe_insert('scale', frame=f)
-                    last_transform[tid] = (loc.copy(), rot.copy(), sca.copy())
+                    last_transform[tid] = (loc.copy(), euler.copy(), sca.copy())
 
                 prev_vis = last_visibility.get(tid)
                 if prev_vis is None or prev_vis != vis:
@@ -2442,8 +2464,8 @@ class Importer:
                     pb = arm.pose.bones[n]
                     loc, rot, sca = basis.decompose()
                     prev = last_bone.get((root_id, n))
-                    if prev is not None:
-                        rot.make_compatible(prev[1])
+                    pb.rotation_mode = 'XYZ'
+                    euler = rot.to_euler('XYZ', prev[1] if prev is not None else None)
                     source_tid = next((tid for tid, spec in rig['bones'].items() if n in (spec[0], spec[1])), None)
                     source_timeline = proj.timelines.get(source_tid) if source_tid else None
                     authored_key = source_timeline is not None and f in source_timeline.keyframe_positions()
@@ -2452,12 +2474,12 @@ class Importer:
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
                     if changed:
                         pb.location = loc
-                        pb.rotation_quaternion = rot
+                        pb.rotation_euler = euler
                         pb.scale = sca
                         pb.keyframe_insert('location', frame=f)
                         pb.keyframe_insert('rotation_quaternion', frame=f)
                         pb.keyframe_insert('scale', frame=f)
-                        last_bone[(root_id, n)] = (loc.copy(), rot.copy(), sca.copy())
+                        last_bone[(root_id, n)] = (loc.copy(), euler.copy(), sca.copy())
             # Partes de modelo: solo visibilidad
             for tid in self.rig_meshes:
                 obj = self.objects[tid]
