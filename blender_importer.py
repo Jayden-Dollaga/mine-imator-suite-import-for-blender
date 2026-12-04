@@ -384,6 +384,35 @@ def _meshcache_material(name: str, image: bpy.types.Image, depth: int, role: str
     return material
 
 
+def _decode_meshcache_normals(packed: Any):
+    """Decode Mine-imator's octahedrally packed signed-16-bit vertex normals."""
+    import numpy as np
+
+    packed = np.asarray(packed, dtype=np.uint32)
+    x = ((packed >> 16).astype(np.uint16).view(np.int16).astype(np.float32)) / 32767.0
+    y = ((packed & 0xFFFF).astype(np.uint16).view(np.int16).astype(np.float32)) / 32767.0
+    z = 1.0 - np.abs(x) - np.abs(y)
+
+    # Octahedral fold for normals in the lower hemisphere.
+    fold = z < 0.0
+    if np.any(fold):
+        old_x = x.copy()
+        old_y = y.copy()
+        x[fold] = (1.0 - np.abs(old_y[fold])) * np.where(old_x[fold] >= 0.0, 1.0, -1.0)
+        y[fold] = (1.0 - np.abs(old_x[fold])) * np.where(old_y[fold] >= 0.0, 1.0, -1.0)
+
+    # Mine-imator -> Blender conversion reflects the Y axis.
+    normals = np.column_stack((x, -y, z))
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 1e-12
+    normals[valid] /= lengths[valid, None]
+    normals[~valid] = (0.0, 0.0, 1.0)
+    return normals.astype(np.float32)
+
+
+def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Material, collection: bpy.types.Collection) -> bpy.types.Object:
+    """Convert one native Mine-imator VertexBuffer mesh with bulk Blender APIs."""
+    import numpy as np
 def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Material, collection: bpy.types.Collection) -> bpy.types.Object:
     """Convert one native Mine-imator VertexBuffer mesh with bulk Blender APIs."""
     import numpy as np
@@ -402,6 +431,12 @@ def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Mat
     coordinates[:, 0] = vertices["co"][:, 0] / core.MI_UNITS_PER_BLOCK
     coordinates[:, 1] = -vertices["co"][:, 1] / core.MI_UNITS_PER_BLOCK
     coordinates[:, 2] = vertices["co"][:, 2] / core.MI_UNITS_PER_BLOCK
+    normals = _decode_meshcache_normals(vertices["normal"])
+
+    # Reflecting the Y axis changes handedness, so reverse each triangle to keep
+    # its outward-facing winding and backface behavior consistent in Blender.
+    triangles = indices.reshape((-1, 3))
+    indices = np.ascontiguousarray(triangles[:, (0, 2, 1)].reshape(-1))
 
     mesh = bpy.data.meshes.new(f"{name} Mesh")
     mesh.vertices.add(raw.vertex_count)
@@ -412,11 +447,20 @@ def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Mat
     mesh.polygons.add(polygon_count)
     mesh.polygons.foreach_set("loop_start", np.arange(0, raw.index_count, 3, dtype=np.int32))
     mesh.polygons.foreach_set("loop_total", np.full(polygon_count, 3, dtype=np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(polygon_count, dtype=np.bool_))
     uv_layer = mesh.uv_layers.new(name="UVMap")
     loop_uv = np.ascontiguousarray(vertices["uv"][indices], dtype=np.float32)
     uv_layer.data.foreach_set("uv", loop_uv.ravel())
     mesh.materials.append(material)
     mesh.update()
+    # Preserve the source per-vertex normals when the Blender version exposes
+    # custom split normals; smooth shading remains a safe fallback otherwise.
+    set_normals = getattr(mesh, "normals_split_custom_set_from_vertices", None)
+    if set_normals is not None:
+        try:
+            set_normals(normals.tolist())
+        except (TypeError, ValueError, RuntimeError):
+            pass
     obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
     obj["mi_meshcache_depth"] = raw.depth
