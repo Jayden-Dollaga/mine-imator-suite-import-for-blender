@@ -1747,7 +1747,8 @@ class Importer:
         frames = list(range(start, end + 1, step))
         if frames[-1] != end:
             frames.append(end)
-        last = {}
+        last_transform = {}
+        last_visibility = {}
         last_bone = {}
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
         for f in frames:
@@ -1771,7 +1772,7 @@ class Importer:
                 else:
                     basis = Wd
                 loc, rot, sca = basis.decompose()
-                prev = last.get(tid)
+                prev = last_transform.get(tid)
                 if obj.rotation_mode != 'QUATERNION':
                     obj.rotation_mode = 'QUATERNION'
                 if prev is not None:
@@ -1780,18 +1781,26 @@ class Importer:
                 obj.rotation_quaternion = rot
                 obj.scale = sca
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
-                changed = prev is None or (loc - prev[0]).length > 1e-6 or rot.rotation_difference(prev[1]).angle > 1e-5 \
-                    or (sca - prev[2]).length > 1e-6 or f == frames[-1]
+
+                # Compare against the last *inserted* key, not the previous
+                # evaluated frame. Comparing adjacent samples can suppress every
+                # key in a slow/eased motion when each per-frame delta is tiny.
+                changed = prev is None or (loc - prev[0]).length > 1e-6 or \
+                    rot.rotation_difference(prev[1]).angle > 1e-5 or \
+                    (sca - prev[2]).length > 1e-6 or f == frames[-1]
                 if changed:
                     obj.keyframe_insert('location', frame=f)
                     obj.keyframe_insert('rotation_quaternion', frame=f)
                     obj.keyframe_insert('scale', frame=f)
-                if prev is None or prev[3] != vis:
+                    last_transform[tid] = (loc.copy(), rot.copy(), sca.copy())
+
+                prev_vis = last_visibility.get(tid)
+                if prev_vis is None or prev_vis != vis:
                     obj.hide_viewport = not vis
                     obj.hide_render = not vis
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
-                last[tid] = (loc.copy(), rot.copy(), sca.copy(), vis)
+                    last_visibility[tid] = vis
             # Huesos
             for root_id, rig in self.rigs.items():
                 arm = rig['obj']
@@ -1802,7 +1811,8 @@ class Importer:
                     if prev is not None:
                         rot.make_compatible(prev[1])
                     changed = prev is None or (loc - prev[0]).length > 1e-6 or \
-                        rot.rotation_difference(prev[1]).angle > 1e-5 or (sca - prev[2]).length > 1e-6 or f == frames[-1]
+                        rot.rotation_difference(prev[1]).angle > 1e-5 or \
+                        (sca - prev[2]).length > 1e-6 or f == frames[-1]
                     if changed:
                         pb.location = loc
                         pb.rotation_quaternion = rot
@@ -1810,19 +1820,19 @@ class Importer:
                         pb.keyframe_insert('location', frame=f)
                         pb.keyframe_insert('rotation_quaternion', frame=f)
                         pb.keyframe_insert('scale', frame=f)
-                    last_bone[(root_id, n)] = (loc.copy(), rot.copy(), sca.copy())
+                        last_bone[(root_id, n)] = (loc.copy(), rot.copy(), sca.copy())
             # Partes de modelo: solo visibilidad
             for tid in self.rig_meshes:
                 obj = self.objects[tid]
                 tl = proj.timelines[tid]
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
-                prev = last.get(tid)
+                prev = last_visibility.get(tid)
                 if prev is None or prev != vis:
                     obj.hide_viewport = not vis
                     obj.hide_render = not vis
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
-                last[tid] = vis
+                    last_visibility[tid] = vis
         # The project evaluator already applied Mine-imator's easing at every
         # sampled frame. Keep those samples exact instead of letting Blender's
         # default Bezier handles reshape the motion between them.
