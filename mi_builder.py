@@ -2436,6 +2436,8 @@ class Importer:
                 obj.rotation_euler = euler
                 obj.scale = sca
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
+                hide_viewport = (not vis) or tl.lq_hiding
+                hide_render = (not vis) or tl.hq_hiding
 
                 # Compare against the last *inserted* key, not the previous
                 # evaluated frame. Comparing adjacent samples can suppress every
@@ -2451,12 +2453,12 @@ class Importer:
                     last_transform[tid] = (loc.copy(), euler.copy(), sca.copy())
 
                 prev_vis = last_visibility.get(tid)
-                if prev_vis is None or prev_vis != vis:
-                    obj.hide_viewport = not vis
-                    obj.hide_render = not vis
+                if prev_vis is None or prev_vis != (hide_viewport, hide_render):
+                    obj.hide_viewport = hide_viewport
+                    obj.hide_render = hide_render
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
-                    last_visibility[tid] = vis
+                    last_visibility[tid] = (hide_viewport, hide_render)
             # Huesos
             for root_id, rig in self.rigs.items():
                 arm = rig['obj']
@@ -2485,13 +2487,15 @@ class Importer:
                 obj = self.objects[tid]
                 tl = proj.timelines[tid]
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
+                hide_viewport = (not vis) or tl.lq_hiding
+                hide_render = (not vis) or tl.hq_hiding
                 prev = last_visibility.get(tid)
-                if prev is None or prev != vis:
-                    obj.hide_viewport = not vis
-                    obj.hide_render = not vis
+                if prev is None or prev != (hide_viewport, hide_render):
+                    obj.hide_viewport = hide_viewport
+                    obj.hide_render = hide_render
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
-                    last_visibility[tid] = vis
+                    last_visibility[tid] = (hide_viewport, hide_render)
         # The project evaluator already applied Mine-imator's easing at every
         # sampled frame. Keep those samples exact instead of letting Blender's
         # default Bezier handles reshape the motion between them.
