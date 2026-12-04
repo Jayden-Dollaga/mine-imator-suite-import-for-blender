@@ -52,6 +52,33 @@ def _default_mineways() -> str:
     return str(found) if found else ""
 
 
+def _tool_path_status(kind: str, value: str) -> tuple[str, str]:
+    """Return a Blender-supported status label and icon for a configured tool path."""
+    if not value:
+        return ("Optional — not set", "RADIOBUT_OFF") if kind == "mineways" else ("Not set", "ERROR")
+
+    path = Path(bpy.path.abspath(value)).expanduser()
+    if kind == "mineimator":
+        valid = path.is_dir() and (path / "Data").is_dir()
+        return ("Valid", "CHECKMARK") if valid else ("Invalid folder or missing Data directory", "ERROR")
+    if kind == "assets":
+        valid = path.is_file() and path.suffix.lower() == ".zip"
+        return ("Valid", "CHECKMARK") if valid else ("Invalid asset ZIP", "ERROR")
+    if kind == "mineways":
+        valid = path.is_file() and path.suffix.lower() in {".exe", ".app"}
+        return ("Valid", "CHECKMARK") if valid else ("Invalid executable", "ERROR")
+    return ("Unknown path type", "QUESTION")
+
+
+def _draw_tool_path(layout, owner, prop_name: str, kind: str) -> None:
+    row = layout.row(align=True)
+    row.prop(owner, prop_name)
+    status, icon = _tool_path_status(kind, getattr(owner, prop_name))
+    status_row = row.row(align=True)
+    status_row.alert = icon == "ERROR"
+    status_row.label(text=status, icon=icon)
+
+
 def _environment_update(_self, context) -> None:
     if context and context.scene:
         suite_environment.apply_environment(context.scene)
@@ -160,9 +187,9 @@ class MIBRIDGE_AddonPreferences(AddonPreferences):
         layout = self.layout
         tools = layout.box()
         tools.label(text="Tools and assets", icon="FILE_FOLDER")
-        tools.prop(self, "mineimator_path")
-        tools.prop(self, "asset_pack_path")
-        tools.prop(self, "mineways_path")
+        _draw_tool_path(tools, self, "mineimator_path", "mineimator")
+        _draw_tool_path(tools, self, "asset_pack_path", "assets")
+        _draw_tool_path(tools, self, "mineways_path", "mineways")
         tools.label(text="These paths are saved in Blender preferences and reused across projects.")
         layout.separator()
         layout.label(text="Mine-imator import defaults")
