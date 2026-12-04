@@ -2446,7 +2446,7 @@ class Importer:
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
                 if changed:
                     obj.keyframe_insert('location', frame=f)
-                    obj.keyframe_insert('rotation_quaternion', frame=f)
+                    obj.keyframe_insert('rotation_euler', frame=f)
                     obj.keyframe_insert('scale', frame=f)
                     last_transform[tid] = (loc.copy(), euler.copy(), sca.copy())
 
@@ -2477,7 +2477,7 @@ class Importer:
                         pb.rotation_euler = euler
                         pb.scale = sca
                         pb.keyframe_insert('location', frame=f)
-                        pb.keyframe_insert('rotation_quaternion', frame=f)
+                        pb.keyframe_insert('rotation_euler', frame=f)
                         pb.keyframe_insert('scale', frame=f)
                         last_bone[(root_id, n)] = (loc.copy(), euler.copy(), sca.copy())
             # Partes de modelo: solo visibilidad
