@@ -1150,10 +1150,7 @@ def preflight(project_value: str, options: ImportOptions) -> ImportReport:
     else:
         report.notes.append("Mineways is not configured; scenery uses a matching .meshcache when available, otherwise a placeholder")
     for timeline in project.roots():
-        if timeline.type == "audio":
-            report.skipped["audio"] += 1
-        else:
-            report.imported[timeline.type] += 1
+        report.imported[timeline.type] += 1
     for resource in project.resources.values():
         if resource.type in {"skin", "downloadskin", "downloadedskin", "model", "texture"} and not mi_assets.find_project_file(project.folder, resource.filename):
             report.missing.append(f"Project resource missing: {resource.filename or resource.id}")
