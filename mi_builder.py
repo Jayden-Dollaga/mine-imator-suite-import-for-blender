@@ -10,6 +10,7 @@ from mathutils import Matrix, Vector
 
 from . import gm_math as gm
 from . import mi_data
+from . import mi_animation
 from . import mi_assets
 from . import mi_geometry as geo
 from .mi_geometry import MatKey
@@ -503,6 +504,7 @@ class Importer:
         self.unit_scale_ids = set()  # tl.id of objects whose world scale is dropped (cameras, lights)
         self.stats = {}
         self.animation_baked = False
+        self.animation_mode = 'none'
         self.opt = options
         self.messages = []
         self._report = report
@@ -1254,7 +1256,10 @@ class Importer:
         self.distribute_collections()
 
         if opt.animation:
-            self.bake_animation(scene)
+            if self._can_import_native_animation():
+                self.import_native_animation(scene)
+            else:
+                self.bake_animation(scene)
 
         if opt.pack_textures:
             for img in self.textures.images.values():
@@ -1894,6 +1899,161 @@ class Importer:
                 point.interpolation = interpolation
             curve.update()
 
+    def _can_import_native_animation(self):
+        """Native transform curves are currently limited to independent objects.
+
+        Parent-space composition, armature constraints and IK need a dedicated
+        hierarchy-aware curve solver. Until that exists, the proven evaluator
+        bake remains the compatibility path for those scenes.
+        """
+        return not self.links and not self.rigs and not self.rig_meshes
+
+    @staticmethod
+    def _action_fcurves(owner):
+        anim_data = getattr(owner, "animation_data", None)
+        action = getattr(anim_data, "action", None)
+        if action is None:
+            return []
+        curves = list(getattr(action, "fcurves", ()) or ())
+        if curves:
+            return curves
+        slot = getattr(anim_data, "action_slot", None)
+        if slot is not None:
+            for layer in getattr(action, "layers", ()):
+                for strip in getattr(layer, "strips", ()):
+                    channelbag_fn = getattr(strip, "channelbag", None)
+                    if channelbag_fn is None:
+                        continue
+                    try:
+                        channelbag = channelbag_fn(slot)
+                    except (TypeError, RuntimeError):
+                        channelbag = None
+                    if channelbag is not None:
+                        curves.extend(list(getattr(channelbag, "fcurves", ())))
+        return curves
+
+    @staticmethod
+    def _set_native_interpolation(owner, timeline):
+        """Apply each authored Mine-imator transition to the matching Blender segment."""
+        source_keys = {int(key.position): key for key in timeline.keyframes}
+        for curve in Importer._action_fcurves(owner):
+            points = list(curve.keyframe_points)
+            if curve.data_path in {"hide_viewport", "hide_render"}:
+                for point in points:
+                    point.interpolation = "CONSTANT"
+                curve.update()
+                continue
+            if curve.data_path not in {"location", "rotation_quaternion", "scale"}:
+                continue
+
+            for index, point in enumerate(points):
+                frame = int(round(point.co.x))
+                source_key = source_keys.get(frame)
+                if source_key is None:
+                    continue
+                values = source_key.values
+                transition = values.get("TRANSITION", "linear")
+                interpolation, easing = mi_animation.blender_interpolation(transition)
+                point.interpolation = interpolation
+                try:
+                    point.easing = easing
+                except (AttributeError, TypeError, ValueError):
+                    pass
+
+                if interpolation != "BEZIER" or index + 1 >= len(points):
+                    continue
+                next_point = points[index + 1]
+                next_frame = int(round(next_point.co.x))
+                if next_frame <= frame:
+                    continue
+                duration = float(next_frame - frame)
+                delta = float(next_point.co.y - point.co.y)
+                in_x = float(values.get("EASE_IN_X", 1.0) if values.get("EASE_IN_X") is not None else 1.0)
+                in_y = float(values.get("EASE_IN_Y", 0.0) if values.get("EASE_IN_Y") is not None else 0.0)
+                out_x = float(values.get("EASE_OUT_X", 0.0) if values.get("EASE_OUT_X") is not None else 0.0)
+                out_y = float(values.get("EASE_OUT_Y", 1.0) if values.get("EASE_OUT_Y") is not None else 1.0)
+                point.handle_right_type = "FREE"
+                next_point.handle_left_type = "FREE"
+                point.handle_right = (
+                    frame + in_x * duration,
+                    point.co.y + in_y * delta,
+                )
+                next_point.handle_left = (
+                    frame + out_x * duration,
+                    point.co.y + out_y * delta,
+                )
+            curve.update()
+
+    def import_native_animation(self, scene):
+        """Create sparse, editable Blender Actions from authored source keyframes."""
+        proj = self.project
+        start, end = proj.frame_range()
+        if end <= start:
+            self.animation_mode = "none"
+            self.log("The project has no animation (only one keyframe).")
+            return
+
+        animated = [
+            (proj.timelines[tid], obj)
+            for tid, obj in self.objects.items()
+            if tid in proj.timelines and len(proj.timelines[tid].keyframes) > 1
+        ]
+        if not animated:
+            self.animation_mode = "none"
+            self.log("No animated object timelines were found.")
+            return
+
+        scene.frame_start = start
+        scene.frame_end = end
+        frame_states = {}
+        for timeline, _obj in animated:
+            for frame in timeline.keyframe_positions():
+                if frame not in frame_states:
+                    frame_states[frame] = mi_data.evaluate(
+                        proj, frame, self.part_lookup, ik=self.opt.ik,
+                        no_scale=getattr(self, "no_scale", ()),
+                    )
+
+        inserted = 0
+        for timeline, obj in animated:
+            obj.rotation_mode = "QUATERNION"
+            previous_rotation = None
+            for frame in timeline.keyframe_positions():
+                state = frame_states[frame][timeline.id]
+                world = self.conv.matrix(state.matrix_render)
+                world_decomposed, _residual = decompose(world)
+                basis = self.basis_for(timeline, world_decomposed)
+                location, rotation, scale = basis.decompose()
+                if previous_rotation is not None:
+                    rotation.make_compatible(previous_rotation)
+                previous_rotation = rotation.copy()
+
+                obj.location = location
+                obj.rotation_quaternion = rotation
+                obj.scale = scale
+                obj.keyframe_insert("location", frame=frame)
+                obj.keyframe_insert("rotation_quaternion", frame=frame)
+                obj.keyframe_insert("scale", frame=frame)
+
+                visible = (not timeline.hide) and (state.inherit.get("VISIBLE", 1) or 0) > 0
+                hide_viewport = (not visible) or timeline.lq_hiding
+                hide_render = (not visible) or timeline.hq_hiding
+                obj.hide_viewport = hide_viewport
+                obj.hide_render = hide_render
+                obj.keyframe_insert("hide_viewport", frame=frame)
+                obj.keyframe_insert("hide_render", frame=frame)
+                inserted += 1
+
+            self._set_native_interpolation(obj, timeline)
+
+        scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
+        self.animation_mode = "native"
+        self.animation_baked = False
+        self.log(
+            "Native animation imported: %d authored keyframes across %d object timelines"
+            % (inserted, len(animated))
+        )
+
     def bake_animation(self, scene):
         proj = self.project
         start, end = proj.frame_range()
@@ -2022,6 +2182,7 @@ class Importer:
             self._set_baked_interpolation(rig["obj"])
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
         self.animation_baked = True
+        self.animation_mode = 'baked'
         self.log("Animation baked: frames %d-%d (source-evaluated samples)" % (start, end))
 
 
