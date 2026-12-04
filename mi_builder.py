@@ -402,6 +402,8 @@ class Importer:
         self.rig_meshes = set()
         self.links = {}
         self.base_pf = {}
+        self.base_residual = {}
+        self.shear_warnings = set()
         self.frame_states = None
         self.skipped_category = {}
 
@@ -970,6 +972,7 @@ class Importer:
                 continue
             W = self.conv.matrix(st.matrix_render)
             Wd, residual = decompose(W)
+            self.base_residual[tl.id] = residual.copy() if residual is not None else Matrix.Identity(4)
             name = self.object_name(tl)
 
             rig_part = tl.id in self.bone_of
@@ -1753,6 +1756,25 @@ class Importer:
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
         for f in frames:
             states = mi_data.evaluate(proj, f, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
+            # Blender object/bone TRS channels cannot encode time-varying shear.
+            # The initial mesh residual is baked into geometry, so detect when
+            # hierarchy evaluation produces a different residual later instead
+            # of silently presenting the resulting drift as a successful bake.
+            for tid, state in states.items():
+                _decomposed, residual = decompose(self.conv.matrix(state.matrix_render))
+                current_residual = residual if residual is not None else Matrix.Identity(4)
+                base_residual = self.base_residual.get(tid, Matrix.Identity(4))
+                if tid not in self.shear_warnings and max(
+                    abs(current_residual[i][j] - base_residual[i][j])
+                    for i in range(4) for j in range(4)
+                ) > 1e-4:
+                    self.shear_warnings.add(tid)
+                    timeline = proj.timelines.get(tid)
+                    self.log(
+                        "Warning: '%s' (timeline %s) develops animated hierarchy shear; "
+                        "the current Blender TRS bake cannot represent that residual exactly"
+                        % ((timeline.name or timeline.type) if timeline else tid, tid)
+                    )
             worlds = {}
             for tid in movable:
                 worlds[tid], _r = decompose(self.conv.matrix(states[tid].matrix_render))
