@@ -1917,6 +1917,8 @@ class Importer:
             # hierarchy evaluation produces a different residual later instead
             # of silently presenting the resulting drift as a successful bake.
             for tid, state in states.items():
+                if tid not in self.base_residual:
+                    continue  # timeline was excluded from this import
                 _decomposed, residual = decompose(self.conv.matrix(state.matrix_render))
                 current_residual = residual if residual is not None else Matrix.Identity(4)
                 base_residual = self.base_residual.get(tid, Matrix.Identity(4))
