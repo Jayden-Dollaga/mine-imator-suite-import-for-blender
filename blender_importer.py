@@ -950,7 +950,7 @@ class SceneImporter:
         if not self.options.animation:
             report.notes.append("Animation import is disabled; only the selected frame pose was imported")
         elif not report.animation_imported:
-            report.notes.append("Animation was requested, but the project has no multi-frame keyframe range to bake")
+            report.notes.append("Animation was requested, but no multi-frame object keyframes were available to import")
         report.notes.append(f"Importer core: {imp.project.version_label} (format {imp.project.file_format})")
         for timeline in imp.project.roots():
             if timeline.type == "audio":
