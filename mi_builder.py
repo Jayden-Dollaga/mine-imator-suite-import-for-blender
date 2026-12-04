@@ -269,12 +269,18 @@ class MaterialLib:
         s_metal = _find_socket(bsdf.inputs, 'Metallic')
         s_spec = _find_socket(bsdf.inputs, 'Specular IOR Level', 'Specular')
         s_normal = _find_socket(bsdf.inputs, 'Normal')
+        s_sss = _find_socket(bsdf.inputs, 'Subsurface Weight', 'Subsurface')
+        s_sss_color = _find_socket(bsdf.inputs, 'Subsurface Color')
         s_ecol = _find_socket(bsdf.inputs, 'Emission Color', 'Emission')
         s_estr = _find_socket(bsdf.inputs, 'Emission Strength')
         if s_rough:
             s_rough.default_value = key.roughness
         if s_metal:
             s_metal.default_value = key.metallic
+        if s_sss:
+            s_sss.default_value = key.subsurface
+        if s_sss_color:
+            s_sss_color.default_value = (*key.subsurface_color, 1.0)
         # Keep Blender's physically based dielectric specular default instead of
         # forcing it to zero; Mine-imator's source material has no zero-specular override.
 
@@ -409,6 +415,28 @@ class MaterialLib:
                 emissive_map.operation = 'MULTIPLY'
                 links.new(alpha_less_one.outputs[0], emissive_map.inputs[0])
                 links.new(alpha_scaled.outputs[0], emissive_map.inputs[1])
+                if s_sss is not None:
+                    blue_threshold = nodes.new('ShaderNodeMath')
+                    blue_threshold.operation = 'GREATER_THAN'
+                    links.new(blue, blue_threshold.inputs[0])
+                    blue_threshold.inputs[1].default_value = 0.255
+                    blue_offset = nodes.new('ShaderNodeMath')
+                    blue_offset.operation = 'SUBTRACT'
+                    links.new(blue, blue_offset.inputs[0])
+                    blue_offset.inputs[1].default_value = 0.255
+                    blue_range = nodes.new('ShaderNodeMath')
+                    blue_range.operation = 'DIVIDE'
+                    links.new(blue_offset.outputs[0], blue_range.inputs[0])
+                    blue_range.inputs[1].default_value = 0.745
+                    sss_map = nodes.new('ShaderNodeMath')
+                    sss_map.operation = 'MULTIPLY'
+                    links.new(blue_threshold.outputs[0], sss_map.inputs[0])
+                    links.new(blue_range.outputs[0], sss_map.inputs[1])
+                    sss_scaled = nodes.new('ShaderNodeMath')
+                    sss_scaled.operation = 'MULTIPLY'
+                    links.new(sss_map.outputs[0], sss_scaled.inputs[0])
+                    sss_scaled.inputs[1].default_value = key.subsurface
+                    links.new(sss_scaled.outputs[0], s_sss)
             else:
                 rough_map = one_minus_red
                 metal_map = green
@@ -620,8 +648,11 @@ class Importer:
         add = vi.get('RGB_ADD') or mi_data.BLACK
         roughness = min(1.0, max(0.0, float(vi.get('ROUGHNESS', 1.0) if vi.get('ROUGHNESS') is not None else 1.0)))
         metallic = min(1.0, max(0.0, float(vi.get('METALLIC', 0.0) or 0.0)))
+        subsurface = min(1.0, max(0.0, float(vi.get('SUBSURFACE', 0.0) or 0.0)))
+        subsurface_color = vi.get('SUBSURFACE_COLOR') or mi_data.WHITE
         return mul, add, float(vi.get('ALPHA', 1.0) or 0.0), float(vi.get('EMISSIVE', 0.0) or 0.0), \
-            vi.get('MIX_COLOR') or mi_data.BLACK, float(vi.get('MIX_PERCENT', 0.0) or 0.0), roughness, metallic
+            vi.get('MIX_COLOR') or mi_data.BLACK, float(vi.get('MIX_PERCENT', 0.0) or 0.0), \
+            roughness, metallic, subsurface, subsurface_color
 
     def geometry(self, tl, st, rig=False):
         t = tl.type
@@ -641,7 +672,7 @@ class Importer:
         part = self.part_lookup(tl)
         if part is None or not part.shapes:
             return None
-        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic, subsurface, subsurface_color = self.color_params(st)
         normal_tex = self.normal_texref(st)
         material_tex, material_format = self.material_tex_info(st)
         has_ov, override = self.tex_override(st)
@@ -702,7 +733,7 @@ class Importer:
                 color = geo._color_mul(color, temp.model_blend_color)
             color = geo._color_mul(color, mul)
             mix_c, mix_p = (mixc, mixp) if mixp > 0 else (shape.color_mix, shape.color_mix_percent)
-            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
+            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format, subsurface=subsurface, subsurface_color=subsurface_color)
             px, py, pz = shape.position
             for p in sp:
                 p.verts = [(v[0] + px, v[1] + py, v[2] + pz) for v in p.verts]
@@ -712,19 +743,19 @@ class Importer:
 
     def geo_shape(self, tl, st, temp):
         polys = geo.gen_primitive(temp)
-        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic, subsurface, subsurface_color = self.color_params(st)
         normal_tex = self.normal_texref(st)
         material_tex, material_format = self.material_tex_info(st)
         has_ov, texref = self.tex_override(st)
         if not has_ov and temp.shape_tex:
             texref = self.res_texref(temp.shape_tex)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format, subsurface=subsurface, subsurface_color=subsurface_color)
         for p in polys:
             p.mat = key
         return polys
 
     def geo_item(self, tl, st, temp):
-        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic, subsurface, subsurface_color = self.color_params(st)
         normal_tex = self.normal_texref(st)
         material_tex, material_format = self.material_tex_info(st)
         sheet = None
@@ -756,7 +787,7 @@ class Importer:
             return None
         w, h, fn = a
         polys = geo.gen_item(w, h, fn, temp.item_3d, sheet, slot)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format, subsurface=subsurface, subsurface_color=subsurface_color)
         for p in polys:
             p.mat = key
         return polys
@@ -768,7 +799,7 @@ class Importer:
         if not bs_path:
             self.log("Block not found: %s" % temp.block_name)
             return None
-        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic, subsurface, subsurface_color = self.color_params(st)
         normal_tex = self.normal_texref(st)
         material_tex, material_format = self.material_tex_info(st)
         bg = self.project.background
@@ -799,7 +830,7 @@ class Importer:
                 p = self.assets.texture_path(texname)
                 texref = ('mc', p) if p else None
             color = geo._color_mul(mul, tint) if tint else mul
-            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format)
+            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex, material_tex=material_tex, material_format=material_format, subsurface=subsurface, subsurface_color=subsurface_color)
             for ix in range(rx):
                 for iy in range(ry):
                     for iz in range(rz):
