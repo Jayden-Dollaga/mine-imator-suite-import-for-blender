@@ -264,13 +264,16 @@ class MaterialLib:
         s_base = _find_socket(bsdf.inputs, 'Base Color')
         s_alpha = _find_socket(bsdf.inputs, 'Alpha')
         s_rough = _find_socket(bsdf.inputs, 'Roughness')
+        s_metal = _find_socket(bsdf.inputs, 'Metallic')
         s_spec = _find_socket(bsdf.inputs, 'Specular IOR Level', 'Specular')
         s_ecol = _find_socket(bsdf.inputs, 'Emission Color', 'Emission')
         s_estr = _find_socket(bsdf.inputs, 'Emission Strength')
         if s_rough:
-            s_rough.default_value = 1.0
-        if s_spec:
-            s_spec.default_value = 0.0
+            s_rough.default_value = key.roughness
+        if s_metal:
+            s_metal.default_value = key.metallic
+        # Keep Blender's physically based dielectric specular default instead of
+        # forcing it to zero; Mine-imator's source material has no zero-specular override.
 
         color_out = None
         alpha_out = None
@@ -495,8 +498,10 @@ class Importer:
         vi = st.inherit
         mul = vi.get('RGB_MUL') or mi_data.WHITE
         add = vi.get('RGB_ADD') or mi_data.BLACK
+        roughness = min(1.0, max(0.0, float(st.values.get('ROUGHNESS', 1.0) if st.values.get('ROUGHNESS') is not None else 1.0)))
+        metallic = min(1.0, max(0.0, float(st.values.get('METALLIC', 0.0) if st.values.get('METALLIC') is not None else 0.0)))
         return mul, add, float(vi.get('ALPHA', 1.0) or 0.0), float(st.values.get('EMISSIVE', 0.0) or 0.0), \
-            vi.get('MIX_COLOR') or mi_data.BLACK, float(vi.get('MIX_PERCENT', 0.0) or 0.0)
+            vi.get('MIX_COLOR') or mi_data.BLACK, float(vi.get('MIX_PERCENT', 0.0) or 0.0), roughness, metallic
 
     def geometry(self, tl, st, rig=False):
         t = tl.type
@@ -516,7 +521,7 @@ class Importer:
         part = self.part_lookup(tl)
         if part is None or not part.shapes:
             return None
-        mul, add, alpha, emis, mixc, mixp = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         has_ov, override = self.tex_override(st)
         if not has_ov and temp is not None and temp.model_tex:
             override = self.res_texref(temp.model_tex)
@@ -575,7 +580,7 @@ class Importer:
                 color = geo._color_mul(color, temp.model_blend_color)
             color = geo._color_mul(color, mul)
             mix_c, mix_p = (mixc, mixp) if mixp > 0 else (shape.color_mix, shape.color_mix_percent)
-            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False)
+            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic)
             px, py, pz = shape.position
             for p in sp:
                 p.verts = [(v[0] + px, v[1] + py, v[2] + pz) for v in p.verts]
@@ -585,17 +590,17 @@ class Importer:
 
     def geo_shape(self, tl, st, temp):
         polys = geo.gen_primitive(temp)
-        mul, add, alpha, emis, mixc, mixp = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         has_ov, texref = self.tex_override(st)
         if not has_ov and temp.shape_tex:
             texref = self.res_texref(temp.shape_tex)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic)
         for p in polys:
             p.mat = key
         return polys
 
     def geo_item(self, tl, st, temp):
-        mul, add, alpha, emis, mixc, mixp = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         sheet = None
         texref = None
         slot = temp.item_slot
@@ -625,7 +630,7 @@ class Importer:
             return None
         w, h, fn = a
         polys = geo.gen_item(w, h, fn, temp.item_3d, sheet, slot)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic)
         for p in polys:
             p.mat = key
         return polys
@@ -637,7 +642,7 @@ class Importer:
         if not bs_path:
             self.log("Block not found: %s" % temp.block_name)
             return None
-        mul, add, alpha, emis, mixc, mixp = self.color_params(st)
+        mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
         bg = self.project.background
         grass = mi_data.parse_color(bg.get('grass_color'), (0.57, 0.74, 0.35))
         foliage = mi_data.parse_color(bg.get('foliage_color'), (0.47, 0.67, 0.19))
@@ -666,7 +671,7 @@ class Importer:
                 p = self.assets.texture_path(texname)
                 texref = ('mc', p) if p else None
             color = geo._color_mul(mul, tint) if tint else mul
-            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False)
+            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic)
             for ix in range(rx):
                 for iy in range(ry):
                     for iz in range(rz):
