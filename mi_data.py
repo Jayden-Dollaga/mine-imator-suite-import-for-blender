@@ -459,6 +459,9 @@ class Timeline:
         self.inherit_visibility = as_bool(inh.get('visibility'), True)
         self.inherit_bend = as_bool(inh.get('bend'), False)
         self.inherit_texture = as_bool(inh.get('texture'), True)
+        # Surface inheritance controls material/normal maps and PBR scalars separately
+        # from the base-color texture in Mine-imator.
+        self.inherit_surface = as_bool(inh.get('surface'), True)
 
         self.scale_resize = as_bool(d.get('scale_resize'), False)
         self.rot_point_custom = as_bool(d.get('rot_point_custom'), False)
@@ -636,8 +639,8 @@ def _mimodel_as_project(path, model):
 # ---------------------------------------------------------------------------
 
 INHERIT_KEYS = ('ALPHA', 'RGB_ADD', 'RGB_SUB', 'RGB_MUL', 'MIX_COLOR', 'MIX_PERCENT',
-                'EMISSIVE', 'VISIBLE', 'BEND_ANGLE_X', 'BEND_ANGLE_Y', 'BEND_ANGLE_Z',
-                'TEXTURE_OBJ')
+                'EMISSIVE', 'METALLIC', 'ROUGHNESS', 'VISIBLE', 'BEND_ANGLE_X', 'BEND_ANGLE_Y', 'BEND_ANGLE_Z',
+                'TEXTURE_OBJ', 'TEXTURE_MATERIAL_OBJ', 'TEXTURE_NORMAL_OBJ')
 
 
 class TLState:
@@ -785,7 +788,7 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
         if ikd is not None:
             for k in ('BEND_ANGLE_X', 'BEND_ANGLE_Y', 'BEND_ANGLE_Z'):
                 vi[k] = (vi[k] or 0.0) * (1.0 - ikd[2])
-        inhalpha = inhcolor = inhvis = inhbend = inhtex = True
+        inhalpha = inhcolor = inhvis = inhbend = inhtex = inhsurf = True
         cur = tl
         while cur.parent:
             par = project.timelines[cur.parent]
@@ -800,6 +803,8 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
                 inhbend = False
             if not cur.inherit_texture or values[cur.id].get('TEXTURE_OBJ') is not None:
                 inhtex = False
+            if not cur.inherit_surface or values[cur.id].get('TEXTURE_MATERIAL_OBJ') is not None:
+                inhsurf = False
             if inhalpha:
                 vi['ALPHA'] = (vi['ALPHA'] or 0) * (pv.get('ALPHA', 1.0) or 0)
             if inhcolor:
@@ -819,6 +824,12 @@ def evaluate(project, frame, part_lookup, rest_parts=False, ik=True, no_scale=()
                     vi[k] = (vi[k] or 0) + (pv.get(k, 0) or 0)
             if inhtex:
                 vi['TEXTURE_OBJ'] = pv.get('TEXTURE_OBJ')
+            if inhsurf:
+                vi['TEXTURE_MATERIAL_OBJ'] = pv.get('TEXTURE_MATERIAL_OBJ')
+                vi['TEXTURE_NORMAL_OBJ'] = pv.get('TEXTURE_NORMAL_OBJ')
+                vi['METALLIC'] = min(1.0, max(0.0, (vi.get('METALLIC', 0.0) or 0.0) + (pv.get('METALLIC', 0.0) or 0.0)))
+                vi['ROUGHNESS'] = min(1.0, max(0.0, (vi.get('ROUGHNESS', 1.0) if vi.get('ROUGHNESS') is not None else 1.0) * (pv.get('ROUGHNESS', 1.0) if pv.get('ROUGHNESS') is not None else 1.0)))
+                vi['EMISSIVE'] = (vi.get('EMISSIVE', 0.0) or 0.0) + (pv.get('EMISSIVE', 0.0) or 0.0)
             cur = par
         if ikd is not None:
             vi['BEND_ANGLE_X'] = (vi['BEND_ANGLE_X'] or 0.0) + ikd[1] * ikd[2]
