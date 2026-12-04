@@ -577,6 +577,24 @@ class Importer:
         self.model_info[key] = info
         return model, info
 
+    def part_owner(self, tl):
+        """Find the character/model timeline that owns a bodypart."""
+        candidates = []
+        if tl.part_of:
+            candidates.append(tl.part_of)
+        if tl.parent and tl.parent not in candidates:
+            candidates.append(tl.parent)
+
+        seen = set()
+        for candidate in candidates:
+            current = self.project.timelines.get(candidate)
+            while current is not None and current.id not in seen:
+                seen.add(current.id)
+                if current.type in ('char', 'spblock', 'model'):
+                    return current
+                current = self.project.timelines.get(current.parent) if current.parent else None
+        return None
+
     def part_lookup(self, tl):
         """Resolve a bodypart against its own template, then its owning model.
 
@@ -1274,9 +1292,9 @@ class Importer:
             self.log(".mimodel: imported without an armature (exact Mine-imator bend)")
         if opt.rig and not is_mimodel:
             for tl in proj.order:
-                if tl.type == 'bodypart' and tl.part_of and needed.get(tl.id) and self.part_lookup(tl) is not None:
-                    root = proj.timelines.get(tl.part_of)
-                    if root is not None and root.type in ('char', 'spblock', 'model'):
+                if tl.type == 'bodypart' and needed.get(tl.id) and self.part_lookup(tl) is not None:
+                    root = self.part_owner(tl)
+                    if root is not None:
                         rig_roots.setdefault(root.id, []).append(tl)
             # Carpetas y primitivas que cuelgan de las partes del modelo (o de otras carpetas
             # del rig) también pasan a ser huesos de la misma armadura.
