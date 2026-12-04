@@ -1037,6 +1037,10 @@ class Importer:
             return 0
 
         editor = scene.sequence_editor_create()
+        strips = getattr(editor, "strips", None) or getattr(editor, "sequences", None)
+        if strips is None:
+            self.log("Warning: this Blender version does not expose a Video Sequencer strip collection; audio was not imported")
+            return 0
         created = 0
         channel = 1
         fps = float(scene.render.fps) / max(float(scene.render.fps_base), 1e-8)
@@ -1061,7 +1065,7 @@ class Importer:
                     continue
 
                 try:
-                    strip = editor.strips.new_sound(
+                    strip = strips.new_sound(
                         timeline.name or os.path.basename(filepath),
                         filepath,
                         channel,
