@@ -88,3 +88,40 @@ def timeline_tracks(project, timeline_id):
     target = str(timeline_id)
     return tuple(track for track in extract_source_tracks(project)
                  if track.timeline_id == target)
+
+
+# Blender's F-curve interpolation modes. The easing direction is stored
+# separately on each keyframe point by Blender.
+_EASING_FAMILIES = {
+    "quad": "QUAD", "cubic": "CUBIC", "quart": "QUART",
+    "quint": "QUINT", "sine": "SINE", "expo": "EXPO",
+    "circ": "CIRC", "elastic": "ELASTIC", "back": "BACK",
+    "bounce": "BOUNCE",
+}
+
+
+def blender_interpolation(transition):
+    """Translate one Mine-imator outgoing transition to Blender F-curve settings.
+
+    Returns (interpolation, easing). Unknown transitions safely fall back to
+    linear. Custom Bezier is handled separately because it needs free handles.
+    """
+    from .mi_data import normalize_transition
+
+    name = normalize_transition(transition)
+    if name == "instant":
+        return "CONSTANT", "AUTO"
+    if name == "linear":
+        return "LINEAR", "AUTO"
+    if name == "bezier":
+        return "BEZIER", "AUTO"
+    for prefix, easing in (
+        ("easeinout", "EASE_IN_OUT"),
+        ("easein", "EASE_IN"),
+        ("easeout", "EASE_OUT"),
+    ):
+        if name.startswith(prefix):
+            family = name[len(prefix):]
+            if family in _EASING_FAMILIES:
+                return _EASING_FAMILIES[family], easing
+    return "LINEAR", "AUTO"
