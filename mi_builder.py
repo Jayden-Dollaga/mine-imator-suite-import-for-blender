@@ -1030,6 +1030,75 @@ class Importer:
                 current.objects.unlink(obj)
             target.objects.link(obj)
 
+    def import_audio(self, scene):
+        """Create Blender VSE sound strips from Mine-imator audio timelines."""
+        audio_timelines = [tl for tl in self.project.order if tl.type == "audio"]
+        if not audio_timelines:
+            return 0
+
+        editor = scene.sequence_editor_create()
+        created = 0
+        channel = 1
+        fps = float(scene.render.fps) / max(float(scene.render.fps_base), 1e-8)
+
+        for timeline in audio_timelines:
+            if timeline.hide:
+                # Keep hidden source tracks out of the mix, matching MI's hide flag.
+                continue
+            for key in timeline.keyframes:
+                values = key.values
+                resource_id = values.get("SOUND_OBJ")
+                resource = self.project.resource(resource_id)
+                if resource is None or not resource.filename:
+                    self.log("Warning: audio '%s' at frame %d has no sound resource" %
+                             (timeline.name or timeline.id, key.position))
+                    continue
+
+                filepath = mi_assets.find_project_file(self.project.folder, resource.filename)
+                if not filepath or not os.path.isfile(filepath):
+                    self.log("Warning: audio file not found for '%s': %s" %
+                             (timeline.name or timeline.id, resource.filename))
+                    continue
+
+                try:
+                    strip = editor.strips.new_sound(
+                        timeline.name or os.path.basename(filepath),
+                        filepath,
+                        channel,
+                        int(key.position),
+                    )
+                except (AttributeError, RuntimeError, TypeError) as exc:
+                    self.log("Warning: could not create audio strip '%s': %s" %
+                             (resource.filename, exc))
+                    continue
+
+                strip.volume = max(0.0, float(values.get("SOUND_VOLUME", 1.0) or 0.0))
+                # Mine-imator's SOUND_START is a source-time trim in seconds.
+                source_start = max(0.0, float(values.get("SOUND_START", 0.0) or 0.0))
+                if source_start:
+                    strip.frame_offset_start = int(round(source_start * fps))
+                # SOUND_END is an offset used by Mine-imator's audio-length model.
+                # Its sign/trim semantics vary across project generations; do not
+                # guess and destructively trim the source in this first pass.
+                source_end = float(values.get("SOUND_END", 0.0) or 0.0)
+                pitch = float(values.get("SOUND_PITCH", 1.0) or 1.0)
+                if source_end or abs(pitch - 1.0) > 1e-6:
+                    self.log(
+                        "Warning: audio '%s' imported with volume and start offset; "
+                        "pitch %.3f and end offset %.3f need dedicated time-remapping"
+                        % (timeline.name or timeline.id, pitch, source_end)
+                    )
+                strip["mine_imator_timeline_id"] = timeline.id
+                strip["mine_imator_keyframe"] = int(key.position)
+                strip["mine_imator_source"] = resource.filename
+                created += 1
+                channel += 1
+
+        self.stats["audio_strip"] = created
+        self.log("Audio imported: %d sound strips from %d timelines" %
+                 (created, len(audio_timelines)))
+        return created
+
     def run(self, context, collection=None):
         proj = self.project
         opt = self.opt
