@@ -534,6 +534,7 @@ class Importer:
         self.shear_warnings = set()
         self.frame_states = None
         self.skipped_category = {}
+        self._missing_part_warnings = set()
 
     def log(self, msg):
         self.messages.append(msg)
@@ -577,14 +578,80 @@ class Importer:
         return model, info
 
     def part_lookup(self, tl):
+        """Resolve a bodypart against its own template, then its owning model.
+
+        Some project generations store the model reference on the character/model
+        timeline rather than repeating it on every bodypart template.  Looking only
+        at the bodypart template silently drops those meshes and excludes them from
+        their armature.
+        """
         if tl.type != 'bodypart':
             return None
-        temp = self.project.templates.get(tl.temp)
-        model, _info = self.template_model(temp)
-        if model is None:
-            return None
-        name = tl.model_part_name or (temp.model_part_name if temp else '')
-        return model.part_map.get(name)
+
+        templates = []
+        own_template = self.project.templates.get(tl.temp)
+        if own_template is not None:
+            templates.append(own_template)
+
+        # Prefer the explicit part_of owner, then walk the hierarchy for older
+        # projects where part_of is absent or points at an intermediate folder.
+        owner_ids = []
+        if tl.part_of:
+            owner_ids.append(tl.part_of)
+        parent_id = tl.parent
+        while parent_id and parent_id not in owner_ids:
+            owner_ids.append(parent_id)
+            parent = self.project.timelines.get(parent_id)
+            parent_id = parent.parent if parent is not None else None
+
+        owner_templates = []
+        for owner_id in owner_ids:
+            owner = self.project.timelines.get(owner_id)
+            if owner is None:
+                continue
+            if owner.type in ('char', 'spblock', 'model'):
+                owner_template = self.project.templates.get(owner.temp)
+                if owner_template is not None and owner_template not in templates:
+                    owner_templates.append(owner_template)
+        templates.extend(owner_templates)
+
+        names = []
+        for value in (
+            tl.model_part_name,
+            getattr(own_template, 'model_part_name', '') if own_template else '',
+            getattr(owner_templates[0], 'model_part_name', '') if owner_templates else '',
+            tl.name,
+        ):
+            value = str(value or '').strip()
+            if value and value not in names:
+                names.append(value)
+
+        for template in templates:
+            model, _info = self.template_model(template)
+            if model is None or not model.part_map:
+                continue
+            for name in names:
+                part = model.part_map.get(name)
+                if part is not None:
+                    return part
+            # Be tolerant of case/whitespace differences in imported custom models.
+            normalized = {str(key).strip().casefold(): part
+                          for key, part in model.part_map.items()}
+            for name in names:
+                part = normalized.get(name.casefold())
+                if part is not None:
+                    return part
+
+        warning_key = (tl.id, tl.temp, tuple(names))
+        if warning_key not in self._missing_part_warnings:
+            self._missing_part_warnings.add(warning_key)
+            self.log(
+                "Bodypart geometry unresolved for '%s' (timeline %s, template %s; "
+                "tried part names: %s). Check the owning model/template and model_part_name."
+                % (tl.name or tl.id, tl.id, tl.temp or 'none',
+                   ', '.join(names) if names else 'none')
+            )
+        return None
 
     # -- texturas ----------------------------------------------------------
 
@@ -1077,21 +1144,38 @@ class Importer:
                     continue
 
                 strip.volume = max(0.0, float(values.get("SOUND_VOLUME", 1.0) or 0.0))
-                # Mine-imator's SOUND_START is a source-time trim in seconds.
+                # Mine-imator stores source trims in seconds. Its clip duration is
+                # ((source_samples / sample_rate) / pitch + SOUND_END - SOUND_START)
+                # * project_tempo. Negative SOUND_END therefore trims the tail.
                 source_start = max(0.0, float(values.get("SOUND_START", 0.0) or 0.0))
-                if source_start:
-                    strip.frame_offset_start = int(round(source_start * fps))
-                # SOUND_END is an offset used by Mine-imator's audio-length model.
-                # Its sign/trim semantics vary across project generations; do not
-                # guess and destructively trim the source in this first pass.
                 source_end = float(values.get("SOUND_END", 0.0) or 0.0)
                 pitch = float(values.get("SOUND_PITCH", 1.0) or 1.0)
-                if source_end or abs(pitch - 1.0) > 1e-6:
+                if source_start:
+                    strip.frame_offset_start = int(round(source_start * fps))
+                if source_end < 0.0:
+                    strip.frame_offset_end = int(round(-source_end * fps))
+                if pitch > 0.0 and hasattr(strip, "pitch"):
+                    strip.pitch = pitch
+                elif pitch > 0.0 and abs(pitch - 1.0) > 1e-6:
                     self.log(
-                        "Warning: audio '%s' imported with volume and start offset; "
-                        "pitch %.3f and end offset %.3f need dedicated time-remapping"
-                        % (timeline.name or timeline.id, pitch, source_end)
+                        "Warning: Blender does not expose sound-strip pitch control; "
+                        "audio '%s' keeps its original pitch %.3f"
+                        % (timeline.name or timeline.id, pitch)
                     )
+                elif pitch <= 0.0:
+                    self.log(
+                        "Warning: audio '%s' has non-positive pitch %.3f and was skipped"
+                        % (timeline.name or timeline.id, pitch)
+                    )
+                    try:
+                        strips.remove(strip)
+                    except (AttributeError, RuntimeError, TypeError):
+                        pass
+                    continue
+                strip["mine_imator_source_start_seconds"] = source_start
+                strip["mine_imator_source_end_offset_seconds"] = source_end
+                strip["mine_imator_pitch"] = pitch
+                strip["mine_imator_volume"] = strip.volume
                 strip["mine_imator_timeline_id"] = timeline.id
                 strip["mine_imator_keyframe"] = int(key.position)
                 strip["mine_imator_source"] = resource.filename
@@ -1113,6 +1197,9 @@ class Importer:
             self.log("Minecraft resources: %s" % self.assets.version)
 
         scene = context.scene
+        # Set the project frame rate before any second-to-frame conversions
+        # (notably audio source trims and clip timing).
+        scene.render.fps = int(proj.tempo) if proj.tempo else 24
         if collection is not None:
             coll = collection   # the Suite creates the (uniquely named) import collection itself
         else:
@@ -1328,6 +1415,10 @@ class Importer:
             self.extras.finalize(self)
         self.distribute_collections()
 
+        # Audio import must run after the project FPS is applied and before the
+        # final scene is handed back to Blender.
+        self.import_audio(scene)
+
         if opt.animation:
             if self._can_import_native_animation():
                 self.import_native_animation(scene)
@@ -1344,7 +1435,6 @@ class Importer:
                     except RuntimeError:
                         pass
 
-        scene.render.fps = int(proj.tempo) if proj.tempo else 24
         if opt.standard_view:
             try:
                 scene.view_settings.view_transform = 'Standard'  # colores como en Mine-imator
