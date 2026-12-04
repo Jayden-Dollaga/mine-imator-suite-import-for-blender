@@ -80,14 +80,19 @@ def _bridge_preferences(context: bpy.types.Context) -> "MIBRIDGE_AddonPreference
 
 def _initialize_scene_defaults(context: bpy.types.Context) -> None:
     scene = context.scene
-    if scene.get("mi_bridge_defaults_initialized") or not hasattr(scene, "mi_bridge"):
+    if not hasattr(scene, "mi_bridge"):
         return
     preferences = _bridge_preferences(context)
     if preferences:
-        scene.mi_bridge.outer_layers_3d = preferences.outer_layers_3d_default
+        # Tool locations are add-on-wide preferences, not per-project settings.
+        # Refresh them whenever the bridge UI or an import operation is accessed.
         scene.mi_bridge.mineimator_path = preferences.mineimator_path
         scene.mi_bridge.asset_pack_path = preferences.asset_pack_path
         scene.mi_bridge.mineways_path = preferences.mineways_path
+    if scene.get("mi_bridge_defaults_initialized"):
+        return
+    if preferences:
+        scene.mi_bridge.outer_layers_3d = preferences.outer_layers_3d_default
     scene["mi_bridge_defaults_initialized"] = True
 
 
@@ -447,6 +452,7 @@ class MIBRIDGE_OT_preflight(Operator):
 
 
 def _import_one(context: bpy.types.Context, path: str):
+    _initialize_scene_defaults(context)
     settings = context.scene.mi_bridge
     return SceneImporter(context, bpy.path.abspath(path), _options(settings)).import_scene()
 
