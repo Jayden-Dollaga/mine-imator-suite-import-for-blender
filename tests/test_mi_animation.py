@@ -1,0 +1,80 @@
+"""Tests for authored Mine-imator animation-track extraction."""
+import importlib
+import pathlib
+import sys
+import types
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PACKAGE = "_mi_bridge_test_package"
+package = sys.modules.get(PACKAGE)
+if package is None:
+    package = types.ModuleType(PACKAGE)
+    package.__path__ = [str(ROOT)]
+    sys.modules[PACKAGE] = package
+
+mi_animation = importlib.import_module(PACKAGE + ".mi_animation")
+
+
+class FakeKeyframe:
+    def __init__(self, position, values):
+        self.position = position
+        self.values = values
+
+
+class FakeTimeline:
+    id = "timeline-1"
+    name = "Animated cube"
+    type = "cube"
+
+    def __init__(self):
+        self.keyframes = [
+            FakeKeyframe(0, {
+                "POS_X": 0.0, "POS_Y": 1.0, "TRANSITION": "Ease In Quad",
+                "EASE_IN_X": 0.8, "EASE_IN_Y": 0.1,
+                "EASE_OUT_X": 0.2, "EASE_OUT_Y": 0.9,
+            }),
+            FakeKeyframe(12, {
+                "POS_X": 10.0, "POS_Y": 3.0, "TRANSITION": "linear",
+            }),
+        ]
+
+
+class FakeProject:
+    order = [FakeTimeline()]
+
+
+class SourceTrackTests(unittest.TestCase):
+    def test_extracts_authored_positions_not_intermediate_samples(self):
+        tracks = mi_animation.extract_source_tracks(FakeProject())
+        x_track = next(t for t in tracks if t.property_name == "POS_X")
+        self.assertEqual([k.frame for k in x_track.keys], [0, 12])
+        self.assertEqual([k.value for k in x_track.keys], [0.0, 10.0])
+
+    def test_preserves_outgoing_transition_and_bezier_handles(self):
+        tracks = mi_animation.extract_source_tracks(FakeProject())
+        x_track = next(t for t in tracks if t.property_name == "POS_X")
+        first = x_track.keys[0]
+        self.assertEqual(first.transition, "ease in quad")
+        self.assertAlmostEqual(first.ease_in_x, 0.8)
+        self.assertAlmostEqual(first.ease_in_y, 0.1)
+        self.assertAlmostEqual(first.ease_out_x, 0.2)
+        self.assertAlmostEqual(first.ease_out_y, 0.9)
+
+    def test_interpolation_metadata_is_not_emitted_as_property_tracks(self):
+        tracks = mi_animation.extract_source_tracks(FakeProject())
+        names = {t.property_name for t in tracks}
+        self.assertNotIn("TRANSITION", names)
+        self.assertNotIn("EASE_IN_X", names)
+        self.assertIn("POS_X", names)
+        self.assertIn("POS_Y", names)
+
+    def test_can_filter_tracks_by_timeline(self):
+        tracks = mi_animation.timeline_tracks(FakeProject(), "timeline-1")
+        self.assertTrue(tracks)
+        self.assertTrue(all(t.timeline_id == "timeline-1" for t in tracks))
+        self.assertEqual(mi_animation.timeline_tracks(FakeProject(), "missing"), ())
+
+
+if __name__ == "__main__":
+    unittest.main()
