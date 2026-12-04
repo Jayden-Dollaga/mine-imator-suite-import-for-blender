@@ -15,7 +15,7 @@ everything around it.
 
 **Importer core (replaces the old Suite importing code):** characters, special blocks, custom `.mimodel`
 models, items, blocks, primitive shapes and text; armatures with exact bends; Mine-imator IK; depth masks;
-optional keyframe baking; `.miproject` (formats 1.1 to Vexel), `.miobject` and `.mimodel` files; drag and drop.
+native Blender keyframe Actions with Mine-imator easing for compatible hierarchies, evaluator-baked fallback for rigs/IK or unsupported transforms; `.miproject` (formats 1.1 to Vexel), `.miobject` and `.mimodel` files; drag and drop.
 
 **Suite (kept):** Mine-imator environment (sky, sun, moon, clouds, fog, biome, ground) with live sidebar
 controls, world scenery (Mineways or `.meshcache`), camera, lights, paths, particle placeholders, category
