@@ -53,7 +53,7 @@ class ImportOptions:
     # --- Importer core (frame / animation / rigging) -----------------------------------------
     version: str = "AUTO"
     frame: int = 0
-    animation: bool = False
+    animation: bool = True
     anim_step: int = 1
     unit_scale: float = 1.0 / 16.0
     import_hidden: bool = True
@@ -76,6 +76,7 @@ class ImportReport:
     created: Counter = field(default_factory=Counter)
     skipped: Counter = field(default_factory=Counter)
     fallbacks: list[str] = field(default_factory=list)
+    audit_warnings: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     placeholders: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -100,6 +101,7 @@ class ImportReport:
             lines.extend(f"  {key}: {value}" for key, value in sorted(self.created.items()))
         for heading, values in (
             ("Fallbacks", self.fallbacks),
+            ("Scene audit warnings", self.audit_warnings),
             ("Missing resources", self.missing),
             ("Placeholders", self.placeholders),
             ("Notes", self.notes),
@@ -900,7 +902,11 @@ class SceneImporter:
 
     def _collect_report(self, imp: mi_builder.Importer) -> None:
         report = self.report
-        report.animation_imported = bool(self.options.animation)
+        report.animation_imported = bool(getattr(imp, "animation_baked", False))
+        if not self.options.animation:
+            report.notes.append("Animation import is disabled; only the selected frame pose was imported")
+        elif not report.animation_imported:
+            report.notes.append("Animation was requested, but the project has no multi-frame keyframe range to bake")
         report.notes.append(f"Importer core: {imp.project.version_label} (format {imp.project.file_format})")
         for timeline in imp.project.roots():
             if timeline.type == "audio":
@@ -955,9 +961,9 @@ class SceneImporter:
                         f"audit: '{obj.name}' (parent '{obj.parent.name if obj.parent else '-'}') spans {size:.1f} blocks at "
                         f"({center[0]:.1f}, {center[1]:.1f}, {center[2]:.1f}), local scale ({scale[0]:.3f}, {scale[1]:.3f}, {scale[2]:.3f})"
                     )
-        self.report.fallbacks.extend(flagged[:15])
+        self.report.audit_warnings.extend(flagged[:15])
         if len(flagged) > 15:
-            self.report.fallbacks.append(f"audit: ... and {len(flagged) - 15} more oversized/far objects")
+            self.report.audit_warnings.append(f"audit: ... and {len(flagged) - 15} more oversized/far objects")
 
     def _environment(self) -> None:
         if "environment" not in self.options.categories:

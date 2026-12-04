@@ -116,6 +116,11 @@ def _initialize_scene_defaults(context: bpy.types.Context) -> None:
         scene.mi_bridge.mineimator_path = preferences.mineimator_path
         scene.mi_bridge.asset_pack_path = preferences.asset_pack_path
         scene.mi_bridge.mineways_path = preferences.mineways_path
+    # One-time migration: animation import used to default off. New imports should
+    # preserve the project's motion unless the user explicitly turns it off.
+    if not scene.get("mi_bridge_animation_default_initialized"):
+        scene.mi_bridge.animation = True
+        scene["mi_bridge_animation_default_initialized"] = True
     if scene.get("mi_bridge_defaults_initialized"):
         return
     if preferences:
@@ -336,7 +341,7 @@ class MIBRIDGE_PG_settings(PropertyGroup):
     animation: BoolProperty(
         name="Import animation",
         description="Bake the project's keyframes as object/bone animation (off = a single static pose)",
-        default=False,
+        default=True,
     )
     anim_step: IntProperty(
         name="Step",

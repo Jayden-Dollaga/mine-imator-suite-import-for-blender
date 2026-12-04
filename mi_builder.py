@@ -23,7 +23,7 @@ class Options:
         self.version = kw.get('version', 'AUTO')
         self.mi_dir = kw.get('mi_dir', '')
         self.frame = int(kw.get('frame', 0))
-        self.animation = bool(kw.get('animation', False))
+        self.animation = bool(kw.get('animation', True))
         self.anim_step = max(1, int(kw.get('anim_step', 1)))
         self.unit_scale = float(kw.get('unit_scale', 1.0 / 16.0))
         self.import_hidden = bool(kw.get('import_hidden', True))
@@ -376,6 +376,7 @@ class Importer:
         self.local_fix = {}       # tl.id -> matrix applied to the right of the object's world matrix
         self.unit_scale_ids = set()  # tl.id of objects whose world scale is dropped (cameras, lights)
         self.stats = {}
+        self.animation_baked = False
         self.opt = options
         self.messages = []
         self._report = report
@@ -1830,6 +1831,7 @@ class Importer:
         for rig in self.rigs.values():
             self._set_baked_interpolation(rig["obj"])
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
+        self.animation_baked = True
         self.log("Animation baked: frames %d-%d (source-evaluated samples)" % (start, end))
 
 
