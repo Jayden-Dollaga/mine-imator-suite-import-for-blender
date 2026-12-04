@@ -413,9 +413,6 @@ def _decode_meshcache_normals(packed: Any):
 def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Material, collection: bpy.types.Collection) -> bpy.types.Object:
     """Convert one native Mine-imator VertexBuffer mesh with bulk Blender APIs."""
     import numpy as np
-def _meshcache_object(raw: meshcache.RawMesh, name: str, material: bpy.types.Material, collection: bpy.types.Collection) -> bpy.types.Object:
-    """Convert one native Mine-imator VertexBuffer mesh with bulk Blender APIs."""
-    import numpy as np
 
     vertex_dtype = np.dtype([
         ("co", "<f4", (3,)),
