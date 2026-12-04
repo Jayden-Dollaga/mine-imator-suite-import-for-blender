@@ -208,13 +208,14 @@ class MaterialLib:
         if key in self.cache:
             return self.cache[key]
         img = self.textures.image(key.tex) if key.tex else None
+        normal_img = self.textures.image(key.normal_tex) if key.normal_tex else None
         base = os.path.splitext(img.name)[0] if img else 'color'
         mat = bpy.data.materials.new('%s_%s' % (self.prefix, base))
-        self._setup(mat, key, img)
+        self._setup(mat, key, img, normal_img)
         self.cache[key] = mat
         return mat
 
-    def _setup(self, mat, key, img):
+    def _setup(self, mat, key, img, normal_img=None):
         try:
             mat.use_nodes = True
         except AttributeError:
@@ -266,6 +267,7 @@ class MaterialLib:
         s_rough = _find_socket(bsdf.inputs, 'Roughness')
         s_metal = _find_socket(bsdf.inputs, 'Metallic')
         s_spec = _find_socket(bsdf.inputs, 'Specular IOR Level', 'Specular')
+        s_normal = _find_socket(bsdf.inputs, 'Normal')
         s_ecol = _find_socket(bsdf.inputs, 'Emission Color', 'Emission')
         s_estr = _find_socket(bsdf.inputs, 'Emission Strength')
         if s_rough:
@@ -356,6 +358,29 @@ class MaterialLib:
                 links.new(a_sock, s_alpha)
             else:
                 s_alpha.default_value = key.alpha
+
+        if normal_img is not None and s_normal is not None:
+            # Normal maps are data, not display color. Use a separate image
+            # datablock so a texture reused as base color keeps its sRGB setting.
+            normal_image = normal_img.copy()
+            normal_image.name = normal_img.name + "_MI_Normal"
+            try:
+                normal_image.colorspace_settings.name = 'Non-Color'
+            except (AttributeError, TypeError):
+                pass
+            normal_tex = nodes.new('ShaderNodeTexImage')
+            normal_tex.image = normal_image
+            normal_tex.interpolation = 'Closest'
+            normal_tex.extension = 'REPEAT' if key.repeat else 'EXTEND'
+            normal_tex.location = (-900, -500)
+            normal_map = nodes.new('ShaderNodeNormalMap')
+            normal_map.location = (-650, -500)
+            links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
+            links.new(normal_map.outputs['Normal'], s_normal)
+            try:
+                normal_image.pack()
+            except RuntimeError:
+                pass
 
         if key.emissive > 0 and s_ecol and s_estr:
             if isinstance(cur, tuple):
@@ -470,6 +495,11 @@ class Importer:
         ref = self.res_texref(rid)
         return (ref is not None), ref
 
+    def normal_texref(self, st):
+        """Resolve the inherited tangent-space normal-map resource, if present."""
+        rid = st.inherit.get('TEXTURE_NORMAL_OBJ')
+        return self.res_texref(rid) if rid is not None and str(rid).lower() != 'none' else None
+
     def res_texref(self, rid):
         res = self.project.resource(rid)
         if res is None:
@@ -525,6 +555,7 @@ class Importer:
         if part is None or not part.shapes:
             return None
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        normal_tex = self.normal_texref(st)
         has_ov, override = self.tex_override(st)
         if not has_ov and temp is not None and temp.model_tex:
             override = self.res_texref(temp.model_tex)
@@ -583,7 +614,7 @@ class Importer:
                 color = geo._color_mul(color, temp.model_blend_color)
             color = geo._color_mul(color, mul)
             mix_c, mix_p = (mixc, mixp) if mixp > 0 else (shape.color_mix, shape.color_mix_percent)
-            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic)
+            key = MatKey(texref, color, shape.color_alpha * alpha, shape.color_emissive + emis, mix_c, mix_p, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
             px, py, pz = shape.position
             for p in sp:
                 p.verts = [(v[0] + px, v[1] + py, v[2] + pz) for v in p.verts]
@@ -594,6 +625,7 @@ class Importer:
     def geo_shape(self, tl, st, temp):
         polys = geo.gen_primitive(temp)
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        normal_tex = self.normal_texref(st)
         has_ov, texref = self.tex_override(st)
         if not has_ov and temp.shape_tex:
             texref = self.res_texref(temp.shape_tex)
@@ -604,6 +636,7 @@ class Importer:
 
     def geo_item(self, tl, st, temp):
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        normal_tex = self.normal_texref(st)
         sheet = None
         texref = None
         slot = temp.item_slot
@@ -646,6 +679,7 @@ class Importer:
             self.log("Block not found: %s" % temp.block_name)
             return None
         mul, add, alpha, emis, mixc, mixp, roughness, metallic = self.color_params(st)
+        normal_tex = self.normal_texref(st)
         bg = self.project.background
         grass = mi_data.parse_color(bg.get('grass_color'), (0.57, 0.74, 0.35))
         foliage = mi_data.parse_color(bg.get('foliage_color'), (0.47, 0.67, 0.19))
