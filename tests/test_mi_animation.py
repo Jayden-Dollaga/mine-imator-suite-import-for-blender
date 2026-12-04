@@ -75,6 +75,13 @@ class SourceTrackTests(unittest.TestCase):
         self.assertTrue(all(t.timeline_id == "timeline-1" for t in tracks))
         self.assertEqual(mi_animation.timeline_tracks(FakeProject(), "missing"), ())
 
+    def test_baked_instant_transition_is_constant(self):
+        self.assertEqual(mi_animation.baked_interpolation("instant"), "CONSTANT")
+        self.assertEqual(mi_animation.baked_interpolation("eTransitionInstant"), "CONSTANT")
+        self.assertEqual(mi_animation.baked_interpolation("linear"), "LINEAR")
+        self.assertEqual(mi_animation.baked_interpolation("easeInOutQuad"), "LINEAR")
+        self.assertEqual(mi_animation.baked_interpolation("Bezier"), "LINEAR")
+
     def test_named_transitions_map_to_native_blender_easing(self):
         cases = {
             "linear": ("LINEAR", "AUTO"),
