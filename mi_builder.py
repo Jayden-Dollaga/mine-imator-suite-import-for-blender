@@ -499,9 +499,9 @@ class Importer:
         vi = st.inherit
         mul = vi.get('RGB_MUL') or mi_data.WHITE
         add = vi.get('RGB_ADD') or mi_data.BLACK
-        roughness = min(1.0, max(0.0, float(st.values.get('ROUGHNESS', 1.0) if st.values.get('ROUGHNESS') is not None else 1.0)))
-        metallic = min(1.0, max(0.0, float(st.values.get('METALLIC', 0.0) if st.values.get('METALLIC') is not None else 0.0)))
-        return mul, add, float(vi.get('ALPHA', 1.0) or 0.0), float(st.values.get('EMISSIVE', 0.0) or 0.0), \
+        roughness = min(1.0, max(0.0, float(vi.get('ROUGHNESS', 1.0) if vi.get('ROUGHNESS') is not None else 1.0)))
+        metallic = min(1.0, max(0.0, float(vi.get('METALLIC', 0.0) or 0.0)))
+        return mul, add, float(vi.get('ALPHA', 1.0) or 0.0), float(vi.get('EMISSIVE', 0.0) or 0.0), \
             vi.get('MIX_COLOR') or mi_data.BLACK, float(vi.get('MIX_PERCENT', 0.0) or 0.0), roughness, metallic
 
     def geometry(self, tl, st, rig=False):
