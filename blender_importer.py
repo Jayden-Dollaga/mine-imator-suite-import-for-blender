@@ -953,10 +953,7 @@ class SceneImporter:
             report.notes.append("Animation was requested, but no multi-frame object keyframes were available to import")
         report.notes.append(f"Importer core: {imp.project.version_label} (format {imp.project.file_format})")
         for timeline in imp.project.roots():
-            if timeline.type == "audio":
-                report.skipped["audio"] += 1
-            else:
-                report.imported[timeline.type] += 1
+            report.imported[timeline.type] += 1
         for kind, count in imp.stats.items():
             if kind in ("3d_outer_layer", "3d_outer_polys"):
                 report.created[kind] += count
