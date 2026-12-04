@@ -125,3 +125,14 @@ def blender_interpolation(transition):
             if family in _EASING_FAMILIES:
                 return _EASING_FAMILIES[family], easing
     return "LINEAR", "AUTO"
+
+
+def baked_interpolation(transition):
+    """Interpolation for evaluator-baked samples.
+
+    The source evaluator has already applied all continuous easing. Linear
+    segments preserve the sampled path, while Mine-imator's instant transition
+    must remain a hold until the next source keyframe.
+    """
+    from .mi_data import normalize_transition
+    return "CONSTANT" if normalize_transition(transition) == "instant" else "LINEAR"
