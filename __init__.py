@@ -627,7 +627,8 @@ class MIBRIDGE_OT_apply_environment(Operator):
 
 
 def _draw_settings(layout: bpy.types.UILayout, settings: MIBRIDGE_PG_settings, context: bpy.types.Context) -> None:
-    _initialize_scene_defaults(context)
+    # Panel draw callbacks must remain read-only: scene PropertyGroup writes here
+    # can fail with "Writing to ID classes in this context is not allowed".
     layout.prop(settings, "project_path")
     suite = layout.box()
     suite.prop(settings, "mineimator_suite", icon="WORLD")
