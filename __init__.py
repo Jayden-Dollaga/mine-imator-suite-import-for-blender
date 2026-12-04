@@ -85,7 +85,20 @@ def _initialize_scene_defaults(context: bpy.types.Context) -> None:
     preferences = _bridge_preferences(context)
     if preferences:
         scene.mi_bridge.outer_layers_3d = preferences.outer_layers_3d_default
+        scene.mi_bridge.mineimator_path = preferences.mineimator_path
+        scene.mi_bridge.asset_pack_path = preferences.asset_pack_path
+        scene.mi_bridge.mineways_path = preferences.mineways_path
     scene["mi_bridge_defaults_initialized"] = True
+
+
+def _tool_paths_update(self, context) -> None:
+    """Keep the active scene's import paths in sync with the add-on-wide preferences."""
+    if not context or not context.scene or not hasattr(context.scene, "mi_bridge"):
+        return
+    settings = context.scene.mi_bridge
+    settings.mineimator_path = self.mineimator_path
+    settings.asset_pack_path = self.asset_pack_path
+    settings.mineways_path = self.mineways_path
 
 
 def _outer_layers_default_update(self, context) -> None:
@@ -110,6 +123,27 @@ COLOR_DEFAULTS = {
 class MIBRIDGE_AddonPreferences(AddonPreferences):
     bl_idname = __package__
 
+    mineimator_path: StringProperty(
+        name="Mine-imator",
+        description="Mine-imator installation folder containing Mine-imator.exe and Data",
+        subtype="DIR_PATH",
+        default=_default_mineimator(),
+        update=_tool_paths_update,
+    )
+    asset_pack_path: StringProperty(
+        name="Minecraft Assets",
+        description="Mine-imator Minecraft asset ZIP (usually Data/Minecraft/<version>.zip)",
+        subtype="FILE_PATH",
+        default=_default_asset_pack(),
+        update=_tool_paths_update,
+    )
+    mineways_path: StringProperty(
+        name="Mineways",
+        description="Mineways executable used to export world scenery",
+        subtype="FILE_PATH",
+        default=_default_mineways(),
+        update=_tool_paths_update,
+    )
     outer_layers_3d_default: BoolProperty(
         name="Default 3D outer layers",
         description="Choose whether 3D player outer layers start enabled for new scenes and imports",
@@ -119,6 +153,13 @@ class MIBRIDGE_AddonPreferences(AddonPreferences):
 
     def draw(self, _context):
         layout = self.layout
+        tools = layout.box()
+        tools.label(text="Tools and assets", icon="FILE_FOLDER")
+        tools.prop(self, "mineimator_path")
+        tools.prop(self, "asset_pack_path")
+        tools.prop(self, "mineways_path")
+        tools.label(text="These paths are saved in Blender preferences and reused across projects.")
+        layout.separator()
         layout.label(text="Mine-imator import defaults")
         layout.prop(self, "outer_layers_3d_default", icon="MOD_SOLIDIFY")
 
@@ -556,9 +597,19 @@ def _draw_settings(layout: bpy.types.UILayout, settings: MIBRIDGE_PG_settings, c
         suite.label(text="Full sky, ground and live environment controls", icon="CHECKMARK")
     tools = layout.box()
     tools.label(text="Tools and assets")
-    tools.prop(settings, "mineimator_path")
-    tools.prop(settings, "asset_pack_path")
-    tools.prop(settings, "mineways_path")
+    preferences = _bridge_preferences(context)
+    if preferences:
+        tools.label(text="Configured in Edit > Preferences > Add-ons", icon="PREFERENCES")
+        for prop in ("mineimator_path", "asset_pack_path", "mineways_path"):
+            value = getattr(preferences, prop)
+            valid = os.path.isdir(bpy.path.abspath(value)) if prop == "mineimator_path" and value else (
+                os.path.isfile(bpy.path.abspath(value)) if value else False
+            )
+            row = tools.row()
+            row.label(text=preferences.bl_rna.properties[prop].name)
+            row.label(text="Set" if valid else "Not set", icon="CHECKMARK" if valid else "ERROR")
+    else:
+        tools.label(text="Set tool paths in Edit > Preferences > Add-ons", icon="INFO")
     categories = layout.box()
     categories.label(text="Include")
     for prop in (
