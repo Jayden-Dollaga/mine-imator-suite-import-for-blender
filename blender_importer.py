@@ -72,6 +72,7 @@ class ImportReport:
     project_path: str = ""
     collection_name: str = ""
     animation_imported: bool = False
+    animation_mode: str = "none"
     imported: Counter = field(default_factory=Counter)
     created: Counter = field(default_factory=Counter)
     skipped: Counter = field(default_factory=Counter)
@@ -87,7 +88,8 @@ class ImportReport:
             f"Bridge version: {core.ADDON_VERSION}",
             f"Source: {self.project_path}",
             f"Collection: {self.collection_name or '(preflight)'}",
-            "Animation: baked from the project's keyframes" if self.animation_imported
+            "Animation: native Blender keyframes" if self.animation_mode == "native"
+            else "Animation: evaluator-baked compatibility fallback" if self.animation_mode == "baked"
             else "Animation: not imported (single pose)",
             "",
             "Accounted root timelines:",
@@ -943,7 +945,8 @@ class SceneImporter:
 
     def _collect_report(self, imp: mi_builder.Importer) -> None:
         report = self.report
-        report.animation_imported = bool(getattr(imp, "animation_baked", False))
+        report.animation_mode = getattr(imp, "animation_mode", "none")
+        report.animation_imported = report.animation_mode in {"native", "baked"}
         if not self.options.animation:
             report.notes.append("Animation import is disabled; only the selected frame pose was imported")
         elif not report.animation_imported:
