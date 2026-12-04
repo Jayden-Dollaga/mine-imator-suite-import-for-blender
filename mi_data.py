@@ -184,6 +184,20 @@ def _bounce_out(x):
     return 7.5625 * x * x + 0.984375
 
 
+def normalize_transition(value):
+    """Normalize Mine-imator transition IDs and UI labels to canonical names.
+
+    Projects normally store compact IDs, but legacy/imported data may contain
+    labels such as 'Ease In & Out Quad' or underscore-separated IDs.
+    """
+    if value is None:
+        return 'linear'
+    name = ''.join(ch for ch in str(value).lower() if ch.isascii() and ch.isalpha())
+    if name.startswith('etransition'):
+        name = name[len('etransition'):]
+    return name or 'linear'
+
+
 def ease(func, x):
     if x <= 0:
         return 0.0
@@ -191,7 +205,7 @@ def ease(func, x):
         return 1.0
     x2 = x * 2
     xm1 = x - 1
-    f = (func or 'linear').lower()
+    f = normalize_transition(func)
     if f == 'linear':
         return x
     if f == 'instant':
@@ -542,7 +556,7 @@ class Timeline:
             return cur.values
         span = nxt.position - cur.position
         p = (frame - cur.position) / span if span > 0 else 1.0
-        transition = str(cur.values.get('TRANSITION', 'linear') or 'linear').lower()
+        transition = normalize_transition(cur.values.get('TRANSITION', 'linear'))
         if transition == 'bezier':
             p = ease_bezier(
                 p,
