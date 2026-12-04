@@ -94,10 +94,22 @@ COLOR_VALUES = {
 # Valores que no se interpolan (tl_value_interpolate)
 STEP_VALUES = {
     'VISIBLE', 'TEXTURE_OBJ', 'TEXTURE_MATERIAL_OBJ', 'TEXTURE_NORMAL_OBJ',
-    'CUSTOM_ITEM_SLOT', 'TRANSITION', 'TEXT', 'TEXT_FONT', 'IK_TARGET',
-    'IK_TARGET_ANGLE', 'PATH_OBJ', 'SOUND_OBJ', 'EASE_IN_X', 'EASE_IN_Y',
-    'EASE_OUT_X', 'EASE_OUT_Y', 'SPAWN', 'FREEZE', 'CLEAR', 'ATTRACTOR',
+    'CUSTOM_ITEM_SLOT', 'TRANSITION', 'TEXT', 'TEXT_FONT', 'TEXT_HALIGN',
+    'TEXT_VALIGN', 'TEXT_AA', 'TEXT_OUTLINE', 'IK_TARGET', 'IK_TARGET_ANGLE',
+    'PATH_OBJ', 'SOUND_OBJ', 'SOUND_VOLUME', 'SOUND_PITCH', 'SOUND_START',
+    'SOUND_END', 'EASE_IN_X', 'EASE_IN_Y', 'EASE_OUT_X', 'EASE_OUT_Y',
+    'SPAWN', 'FREEZE', 'CLEAR', 'CUSTOM_SEED', 'SEED', 'ATTRACTOR',
+    'CAM_LIGHT_MANAGEMENT', 'CAM_TONEMAPPER', 'CAM_ROTATE', 'CAM_SHAKE',
+    'CAM_SHAKE_MODE', 'CAM_DOF', 'CAM_DOF_FRINGE', 'CAM_BLOOM',
+    'CAM_LENS_DIRT', 'CAM_LENS_DIRT_BLOOM', 'CAM_LENS_DIRT_GLOW',
+    'CAM_COLOR_CORRECTION', 'CAM_GRAIN', 'CAM_VIGNETTE', 'CAM_CA',
+    'CAM_CA_DISTORT_CHANNELS', 'CAM_DISTORT', 'CAM_DISTORT_REPEAT',
+    'CAM_SIZE_USE_PROJECT', 'CAM_SIZE_KEEP_ASPECT_RATIO', 'BG_IMAGE_SHOW',
+    'BG_SKY_MOON_PHASE', 'BG_TWILIGHT', 'BG_SKY_CLOUDS_SHOW',
+    'BG_GROUND_SHOW', 'BG_GROUND_SLOT', 'BG_BIOME', 'BG_FOG_SHOW', 'BG_WIND',
 }
+
+FLOOR_VALUES = {'ITEM_SLOT', 'CAM_BLADE_AMOUNT', 'CAM_WIDTH', 'CAM_HEIGHT'}
 
 # Nombres antiguos (project_load_values_update_name)
 LEGACY_VALUE_NAMES = {
@@ -328,7 +340,7 @@ def interpolate(key, p, a, b):
     if key in COLOR_VALUES:
         p = min(max(p, 0.0), 1.0)
         return tuple(a[i] + (b[i] - a[i]) * p for i in range(3))
-    if key == 'ITEM_SLOT':
+    if key in FLOOR_VALUES:
         return int(math.floor(a + p * (b - a)))
     if isinstance(a, bool) or isinstance(b, bool) or isinstance(a, str) or isinstance(b, str):
         return a
