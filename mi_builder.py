@@ -2442,7 +2442,7 @@ class Importer:
                 # key in a slow/eased motion when each per-frame delta is tiny.
                 authored_key = f in tl.keyframe_positions()
                 changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
-                    (euler - prev[1]).length > 1e-5 or \
+                    sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
                 if changed:
                     obj.keyframe_insert('location', frame=f)
@@ -2470,7 +2470,7 @@ class Importer:
                     source_timeline = proj.timelines.get(source_tid) if source_tid else None
                     authored_key = source_timeline is not None and f in source_timeline.keyframe_positions()
                     changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
-                        (euler - prev[1]).length > 1e-5 or \
+                        sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
                     if changed:
                         pb.location = loc
