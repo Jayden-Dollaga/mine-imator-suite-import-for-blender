@@ -21,12 +21,12 @@ class MatKey(tuple):
     __slots__ = ()
 
     def __new__(cls, tex=None, color=WHITE, alpha=1.0, emissive=0.0, mix=BLACK, mix_pct=0.0, add=BLACK, repeat=False,
-                cull=False, roughness=1.0, metallic=0.0):
+                cull=False, roughness=1.0, metallic=0.0, normal_tex=None):
         r = lambda c: tuple(round(float(v), 4) for v in c)
         return tuple.__new__(cls, (tex, r(color), round(float(alpha), 4), round(float(emissive), 4),
                                    r(mix), round(float(mix_pct), 4), r(add), bool(repeat), bool(cull),
                                    round(min(1.0, max(0.0, float(roughness))), 4),
-                                   round(min(1.0, max(0.0, float(metallic))), 4)))
+                                   round(min(1.0, max(0.0, float(metallic))), 4), normal_tex))
 
     def with_cull(self, cull):
         cull = bool(cull)
@@ -45,6 +45,7 @@ class MatKey(tuple):
     cull = property(lambda s: s[8])
     roughness = property(lambda s: s[9])
     metallic = property(lambda s: s[10])
+    normal_tex = property(lambda s: s[11])
 
 
 class Poly:
