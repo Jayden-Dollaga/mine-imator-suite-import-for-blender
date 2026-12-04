@@ -629,7 +629,7 @@ class Importer:
         has_ov, texref = self.tex_override(st)
         if not has_ov and temp.shape_tex:
             texref = self.res_texref(temp.shape_tex)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, True, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
         for p in polys:
             p.mat = key
         return polys
@@ -666,7 +666,7 @@ class Importer:
             return None
         w, h, fn = a
         polys = geo.gen_item(w, h, fn, temp.item_3d, sheet, slot)
-        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic)
+        key = MatKey(texref, mul, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
         for p in polys:
             p.mat = key
         return polys
@@ -708,7 +708,7 @@ class Importer:
                 p = self.assets.texture_path(texname)
                 texref = ('mc', p) if p else None
             color = geo._color_mul(mul, tint) if tint else mul
-            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic)
+            key = MatKey(texref, color, alpha, emis, mixc, mixp, add, False, roughness=roughness, metallic=metallic, normal_tex=normal_tex)
             for ix in range(rx):
                 for iy in range(ry):
                     for iz in range(rz):
