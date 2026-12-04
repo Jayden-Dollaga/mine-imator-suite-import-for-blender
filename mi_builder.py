@@ -1154,14 +1154,42 @@ class Importer:
                     strip.frame_offset_start = int(round(source_start * fps))
                 if source_end < 0.0:
                     strip.frame_offset_end = int(round(-source_end * fps))
-                if pitch > 0.0 and hasattr(strip, "pitch"):
-                    strip.pitch = pitch
-                elif pitch > 0.0 and abs(pitch - 1.0) > 1e-6:
-                    self.log(
-                        "Warning: Blender does not expose sound-strip pitch control; "
-                        "audio '%s' keeps its original pitch %.3f"
-                        % (timeline.name or timeline.id, pitch)
-                    )
+                if pitch > 0.0 and abs(pitch - 1.0) > 1e-6:
+                    # Blender 5.x exposes sound-strip retiming keys rather than a
+                    # direct pitch/speed property. Moving the end key changes the
+                    # source playback rate; leave pitch correction disabled so the
+                    # resulting tone changes just as it does in Mine-imator.
+                    applied_pitch = False
+                    if hasattr(strip, "pitch"):
+                        strip.pitch = pitch
+                        applied_pitch = True
+                    elif hasattr(strip, "speed_factor"):
+                        strip.speed_factor = pitch
+                        applied_pitch = True
+                    elif hasattr(strip, "retiming_keys"):
+                        try:
+                            keys = strip.retiming_keys
+                            start_frame = int(strip.frame_final_start)
+                            duration = max(1, int(strip.frame_final_duration))
+                            if len(keys) < 2 and hasattr(keys, "add"):
+                                if len(keys) == 0:
+                                    keys.add(timeline_frame=start_frame)
+                                keys.add(timeline_frame=start_frame + duration)
+                            if len(keys) >= 2:
+                                first_frame = int(keys[0].timeline_frame)
+                                last_key = keys[-1]
+                                source_duration = max(1, int(last_key.timeline_frame) - first_frame)
+                                last_key.timeline_frame = first_frame + max(1, int(round(source_duration / pitch)))
+                                if hasattr(strip, "pitch_correction"):
+                                    strip.pitch_correction = False
+                                applied_pitch = True
+                        except (AttributeError, RuntimeError, TypeError, ValueError):
+                            applied_pitch = False
+                    if not applied_pitch:
+                        self.log(
+                            "Warning: could not apply pitch %.3f to audio '%s' in this Blender version"
+                            % (pitch, timeline.name or timeline.id)
+                        )
                 elif pitch <= 0.0:
                     self.log(
                         "Warning: audio '%s' has non-positive pitch %.3f and was skipped"
@@ -1200,6 +1228,7 @@ class Importer:
         # Set the project frame rate before any second-to-frame conversions
         # (notably audio source trims and clip timing).
         scene.render.fps = int(proj.tempo) if proj.tempo else 24
+        scene.render.fps_base = 1.0
         if collection is not None:
             coll = collection   # the Suite creates the (uniquely named) import collection itself
         else:
