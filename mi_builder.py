@@ -1933,16 +1933,14 @@ class Importer:
                 self.project, frame, self.part_lookup, ik=self.opt.ik,
                 no_scale=getattr(self, "no_scale", ()),
             )
-            worlds = {
-                tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
-                for tid in self.objects
-                if tid in states and tid not in self.rig_meshes
-            }
-            for tid, link in self.links.items():
-                parent_world = self.parent_frame(link, worlds, {})
-                basis = self.base_pf[tid] @ parent_world.inverted_safe() @ worlds[tid]
-                _decomposed, residual = decompose(basis)
-                current_residual = residual if residual is not None else Matrix.Identity(4)
+            worlds = {}
+            for tid in self.objects:
+                if tid not in states or tid in self.rig_meshes:
+                    continue
+                world_matrix = self.conv.matrix(states[tid].matrix_render)
+                world_decomposed, world_residual = decompose(world_matrix)
+                worlds[tid] = world_decomposed
+                current_residual = world_residual if world_residual is not None else Matrix.Identity(4)
                 base_residual = self.base_residual.get(tid, Matrix.Identity(4))
                 residual_delta = max(
                     abs(current_residual[i][j] - base_residual[i][j])
@@ -1950,7 +1948,18 @@ class Importer:
                 )
                 if residual_delta > 1e-4:
                     self.log(
-                        "Using evaluator bake: animated parent-space shear on timeline %s cannot be represented by native TRS curves"
+                        "Using evaluator bake: animated world-space shear on timeline %s cannot be represented by native TRS curves"
+                        % tid
+                    )
+                    return False
+
+            for tid, link in self.links.items():
+                parent_world = self.parent_frame(link, worlds, {})
+                basis = self.base_pf[tid] @ parent_world.inverted_safe() @ worlds[tid]
+                _decomposed, residual = decompose(basis)
+                if residual is not None:
+                    self.log(
+                        "Using evaluator bake: parent-space shear on timeline %s cannot be represented by native TRS curves"
                         % tid
                     )
                     return False
