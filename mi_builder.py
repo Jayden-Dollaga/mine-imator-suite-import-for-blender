@@ -2470,7 +2470,7 @@ class Importer:
                     source_timeline = proj.timelines.get(source_tid) if source_tid else None
                     authored_key = source_timeline is not None and f in source_timeline.keyframe_positions()
                     changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
-                        rot.rotation_difference(prev[1]).angle > 1e-5 or \
+                        (euler - prev[1]).length > 1e-5 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
                     if changed:
                         pb.location = loc
