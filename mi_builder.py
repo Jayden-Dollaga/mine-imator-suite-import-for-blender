@@ -1259,6 +1259,8 @@ class Importer:
             if self._can_import_native_animation():
                 self.import_native_animation(scene)
             else:
+                if not self.messages or not any("Using evaluator bake:" in message for message in self.messages):
+                    self.log("Using evaluator bake for rig, IK, or unsupported hierarchy features")
                 self.bake_animation(scene)
 
         if opt.pack_textures:
@@ -1915,6 +1917,37 @@ class Importer:
                 return False
             if timeline.inherit_rot_point or timeline.scale_resize or timeline.rot_point_custom:
                 return False
+
+        # A parent/child matrix can acquire shear even when each source transform
+        # is TRS. Blender object channels cannot store that local residual. Check
+        # authored times and interval midpoints before selecting the native path.
+        frames = sorted({
+            int(frame)
+            for timeline in self.project.order
+            for frame in timeline.keyframe_positions()
+        })
+        check_frames = set(frames)
+        check_frames.update((a + b) / 2.0 for a, b in zip(frames, frames[1:]) if b > a + 1)
+        for frame in sorted(check_frames):
+            states = mi_data.evaluate(
+                self.project, frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, "no_scale", ()),
+            )
+            worlds = {
+                tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
+                for tid in self.objects
+                if tid in states and tid not in self.rig_meshes
+            }
+            for tid, link in self.links.items():
+                parent_world = self.parent_frame(link, worlds, {})
+                basis = self.base_pf[tid] @ parent_world.inverted_safe() @ worlds[tid]
+                _decomposed, residual = decompose(basis)
+                if residual is not None:
+                    self.log(
+                        "Using evaluator bake: parent-space shear on timeline %s cannot be represented by native TRS curves"
+                        % tid
+                    )
+                    return False
         return True
 
     @staticmethod
