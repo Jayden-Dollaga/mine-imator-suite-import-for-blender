@@ -1900,13 +1900,22 @@ class Importer:
             curve.update()
 
     def _can_import_native_animation(self):
-        """Native transform curves are currently limited to independent objects.
-
-        Parent-space composition, armature constraints and IK need a dedicated
-        hierarchy-aware curve solver. Until that exists, the proven evaluator
-        bake remains the compatibility path for those scenes.
-        """
-        return not self.links and not self.rigs and not self.rig_meshes
+        """Check whether Blender parenting can represent this scene's hierarchy."""
+        if self.rigs or self.rig_meshes:
+            return False
+        for tid, link in self.links.items():
+            if link[0] != "obj":
+                return False
+            timeline = self.project.timelines.get(tid)
+            if timeline is None:
+                return False
+            # Blender's ordinary parent transform represents the common MI case.
+            # Non-standard inheritance and pivot modes need the evaluator fallback.
+            if not (timeline.inherit_position and timeline.inherit_rotation and timeline.inherit_scale):
+                return False
+            if timeline.inherit_rot_point or timeline.scale_resize or timeline.rot_point_custom:
+                return False
+        return True
 
     @staticmethod
     def _action_fcurves(owner):
@@ -1952,8 +1961,9 @@ class Importer:
                 if source_key is None:
                     continue
                 values = source_key.values
-                transition = values.get("TRANSITION", "linear")
-                interpolation, easing = mi_animation.blender_interpolation(transition)
+                interpolation, easing = mi_animation.blender_interpolation(
+                    values.get("TRANSITION", "linear")
+                )
                 point.interpolation = interpolation
                 try:
                     point.easing = easing
@@ -1974,14 +1984,8 @@ class Importer:
                 out_y = float(values.get("EASE_OUT_Y", 1.0) if values.get("EASE_OUT_Y") is not None else 1.0)
                 point.handle_right_type = "FREE"
                 next_point.handle_left_type = "FREE"
-                point.handle_right = (
-                    frame + in_x * duration,
-                    point.co.y + in_y * delta,
-                )
-                next_point.handle_left = (
-                    frame + out_x * duration,
-                    point.co.y + out_y * delta,
-                )
+                point.handle_right = (frame + in_x * duration, point.co.y + in_y * delta)
+                next_point.handle_left = (frame + out_x * duration, point.co.y + out_y * delta)
             curve.update()
 
     def import_native_animation(self, scene):
@@ -1993,11 +1997,23 @@ class Importer:
             self.log("The project has no animation (only one keyframe).")
             return
 
-        animated = [
-            (proj.timelines[tid], obj)
-            for tid, obj in self.objects.items()
-            if tid in proj.timelines and len(proj.timelines[tid].keyframes) > 1
-        ]
+        animated = []
+        for tid, obj in self.objects.items():
+            timeline = proj.timelines.get(tid)
+            if timeline is None:
+                continue
+            own_frames = set(timeline.keyframe_positions())
+            inherited_frames = set()
+            parent_id = timeline.parent
+            while parent_id:
+                parent = proj.timelines.get(parent_id)
+                if parent is None:
+                    break
+                inherited_frames.update(parent.keyframe_positions())
+                parent_id = parent.parent
+            if len(own_frames) > 1 or inherited_frames:
+                animated.append((timeline, obj, own_frames, inherited_frames))
+
         if not animated:
             self.animation_mode = "none"
             self.log("No animated object timelines were found.")
@@ -2005,29 +2021,43 @@ class Importer:
 
         scene.frame_start = start
         scene.frame_end = end
-        frame_states = {}
-        for timeline, _obj in animated:
-            for frame in timeline.keyframe_positions():
-                if frame not in frame_states:
-                    frame_states[frame] = mi_data.evaluate(
-                        proj, frame, self.part_lookup, ik=self.opt.ik,
-                        no_scale=getattr(self, "no_scale", ()),
-                    )
+        all_frames = set()
+        for timeline, _obj, own_frames, inherited_frames in animated:
+            all_frames.update(own_frames)
+            all_frames.update(inherited_frames)
+        frame_states = {
+            frame: mi_data.evaluate(
+                proj, frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, "no_scale", ()),
+            )
+            for frame in sorted(all_frames)
+        }
 
         inserted = 0
-        for timeline, obj in animated:
+        for timeline, obj, own_frames, inherited_frames in animated:
             obj.rotation_mode = "QUATERNION"
             previous_rotation = None
-            for frame in timeline.keyframe_positions():
-                state = frame_states[frame][timeline.id]
-                world = self.conv.matrix(state.matrix_render)
-                world_decomposed, _residual = decompose(world)
-                basis = self.basis_for(timeline, world_decomposed)
+            for frame in sorted(own_frames):
+                states = frame_states[frame]
+                worlds = {
+                    tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
+                    for tid in self.objects
+                    if tid in states and tid not in self.rig_meshes
+                }
+                world = worlds.get(timeline.id)
+                if world is None:
+                    continue
+                link = self.links.get(timeline.id)
+                if link is not None:
+                    parent_world = self.parent_frame(link, worlds, {})
+                    basis = self.base_pf[timeline.id] @ parent_world.inverted_safe() @ world
+                else:
+                    basis = self.basis_for(timeline, world)
+
                 location, rotation, scale = basis.decompose()
                 if previous_rotation is not None:
                     rotation.make_compatible(previous_rotation)
                 previous_rotation = rotation.copy()
-
                 obj.location = location
                 obj.rotation_quaternion = rotation
                 obj.scale = scale
@@ -2035,11 +2065,14 @@ class Importer:
                 obj.keyframe_insert("rotation_quaternion", frame=frame)
                 obj.keyframe_insert("scale", frame=frame)
 
+            # A child inherits visibility from its ancestors. Key those discrete
+            # channels at ancestor key positions without adding transform samples.
+            visibility_frames = own_frames | inherited_frames
+            for frame in sorted(visibility_frames):
+                state = frame_states[frame][timeline.id]
                 visible = (not timeline.hide) and (state.inherit.get("VISIBLE", 1) or 0) > 0
-                hide_viewport = (not visible) or timeline.lq_hiding
-                hide_render = (not visible) or timeline.hq_hiding
-                obj.hide_viewport = hide_viewport
-                obj.hide_render = hide_render
+                obj.hide_viewport = (not visible) or timeline.lq_hiding
+                obj.hide_render = (not visible) or timeline.hq_hiding
                 obj.keyframe_insert("hide_viewport", frame=frame)
                 obj.keyframe_insert("hide_render", frame=frame)
                 inserted += 1
@@ -2050,8 +2083,8 @@ class Importer:
         self.animation_mode = "native"
         self.animation_baked = False
         self.log(
-            "Native animation imported: %d authored keyframes across %d object timelines"
-            % (inserted, len(animated))
+            "Native animation imported: %d authored transform keys across %d object timelines"
+            % (sum(len(frames) for _tl, _obj, frames, _inherited in animated), len(animated))
         )
 
     def bake_animation(self, scene):
