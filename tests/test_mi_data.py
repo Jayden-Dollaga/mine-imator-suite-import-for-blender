@@ -1,0 +1,73 @@
+"""Regression tests for Mine-imator timeline interpolation.
+
+Run from the repository root with:
+    python -m unittest discover -s tests -v
+"""
+import importlib
+import pathlib
+import sys
+import types
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PACKAGE = "_mi_bridge_test_package"
+package = types.ModuleType(PACKAGE)
+package.__path__ = [str(ROOT)]
+sys.modules.setdefault(PACKAGE, package)
+mi_data = importlib.import_module(PACKAGE + ".mi_data")
+
+
+class TransitionNormalizationTests(unittest.TestCase):
+    def test_ui_labels_and_legacy_spellings_normalize(self):
+        cases = {
+            "Ease In Quad": "easeinquad",
+            "ease_in_quad": "easeinquad",
+            "Ease In & Out Sine": "easeinoutsine",
+            "E_TRANSITION_EASE_OUT_BACK": "easeoutback",
+            "Bezier": "bezier",
+            None: "linear",
+            "": "linear",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(mi_data.normalize_transition(source), expected)
+
+    def test_all_named_easing_families_are_recognized(self):
+        families = ("quad", "cubic", "quart", "quint", "sine", "expo",
+                    "circ", "elastic", "back", "bounce")
+        for family in families:
+            for mode in ("in", "out", "inout"):
+                name = "ease" + mode + family
+                with self.subTest(name=name):
+                    self.assertNotEqual(mi_data.ease(name, 0.37), 0.37)
+
+    def test_label_and_compact_id_produce_same_easing(self):
+        pairs = (
+            ("Ease In Quad", "easeinquad"),
+            ("Ease Out Cubic", "easeoutcubic"),
+            ("Ease In & Out Sine", "easeinoutsine"),
+            ("Ease Out Back", "easeoutback"),
+        )
+        for label, compact in pairs:
+            with self.subTest(label=label):
+                self.assertAlmostEqual(mi_data.ease(label, 0.37),
+                                       mi_data.ease(compact, 0.37), places=12)
+
+    def test_timeline_uses_normalized_transition(self):
+        timeline = mi_data.Timeline({
+            "id": "test",
+            "type": "shape",
+            "keyframes": {
+                "0": {"POS_X": 0.0, "TRANSITION": "Ease In Quad"},
+                "10": {"POS_X": 10.0, "TRANSITION": "linear"},
+            },
+        }, 34)
+        self.assertAlmostEqual(timeline.values_at(5)["POS_X"], 2.5, places=7)
+
+    def test_bezier_endpoints(self):
+        self.assertEqual(mi_data.ease_bezier(0.0, 1.0, 0.0, 0.0, 1.0), 0.0)
+        self.assertEqual(mi_data.ease_bezier(1.0, 1.0, 0.0, 0.0, 1.0), 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
