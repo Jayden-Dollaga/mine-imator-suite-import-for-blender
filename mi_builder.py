@@ -1283,6 +1283,30 @@ class Importer:
             tree.append(t)
             stack.extend(reversed(t.children))
 
+        # A timeline can start hidden and become visible later. Do not discard it
+        # just because its visibility at the import frame is false: the animation
+        # importer needs an object to key. Ancestor visibility also affects children,
+        # so retain descendants of folders/objects with animated VISIBLE channels.
+        visibility_animation_cache = {}
+
+        def has_animated_visibility(tl):
+            cached = visibility_animation_cache.get(tl.id)
+            if cached is not None:
+                return cached
+            result = any('VISIBLE' in key.values for key in tl.keyframes)
+            visibility_animation_cache[tl.id] = result
+            return result
+
+        def visibility_driven_by_animation(tl):
+            current = tl
+            visited = set()
+            while current is not None and current.id not in visited:
+                visited.add(current.id)
+                if has_animated_visibility(current):
+                    return True
+                current = proj.timelines.get(current.parent) if current.parent else None
+            return False
+
         # Esqueletos: una armadura por modelo (personaje o bloque especial). Los .mimodel
         # sueltos no llevan armadura: el bend se calcula con la geometría exacta de
         # Mine-imator (igual que la exportación de Modelbench), no con skinning.
@@ -1333,7 +1357,7 @@ class Importer:
                 continue
             st = states[tl.id]
             visible = (not tl.hide) and (st.inherit.get('VISIBLE', 1) or 0) > 0
-            if not visible and not opt.import_hidden:
+            if not visible and not opt.import_hidden and not visibility_driven_by_animation(tl):
                 continue
             W = self.conv.matrix(st.matrix_render)
             Wd, residual = decompose(W)
