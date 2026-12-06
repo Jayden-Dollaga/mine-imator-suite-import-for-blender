@@ -1,6 +1,7 @@
 # Builds the Blender scene from a Mine-imator project (geometry, rigs, IK, bends, optional animation).
 
 import math
+from bisect import bisect_left
 import os
 import tempfile
 
@@ -2767,9 +2768,17 @@ class Importer:
         # them inside every timeline/sample iteration made this path needlessly
         # expensive on long projects.
         authored_key_frames = {
-            tid: frozenset(round(float(position), 5) for position in timeline.keyframe_positions())
+            tid: tuple(sorted(float(position) for position in timeline.keyframe_positions()))
             for tid, timeline in proj.timelines.items()
         }
+
+        def is_authored_key(tid, source_frame):
+            positions = authored_key_frames.get(tid, ())
+            index = bisect_left(positions, source_frame)
+            return (
+                (index < len(positions) and abs(positions[index] - source_frame) < 1e-5)
+                or (index > 0 and abs(positions[index - 1] - source_frame) < 1e-5)
+            )
 
         # Resolve each rig bone's source timeline once instead of scanning every
         # rig timeline for every bone at every sampled frame.
@@ -2847,7 +2856,7 @@ class Importer:
                     camera_data = obj.data
                     camera_data["mi_source_timeline_id"] = str(tl.id)
                     camera_data["mi_source_timeline_name"] = str(tl.name or "Camera")
-                    camera_authored_key = round(source_frame, 5) in authored_key_frames.get(tid, ())
+                    camera_authored_key = is_authored_key(tid, source_frame)
                     self._store_camera_source_values(
                         camera_data, states[tid].values, frame=f,
                         force=camera_authored_key or f == frames[-1]
@@ -2910,7 +2919,7 @@ class Importer:
                     pb.rotation_mode = 'XYZ'
                     euler = rot.to_euler('XYZ', prev[1] if prev is not None else None)
                     source_timeline = bone_source_timelines.get(root_id, {}).get(n)
-                    authored_key = source_timeline is not None and round(source_frame, 5) in authored_key_frames.get(source_timeline.id, ())
+                    authored_key = source_timeline is not None and is_authored_key(source_timeline.id, source_frame)
                     changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                         sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
