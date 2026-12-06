@@ -2761,6 +2761,30 @@ class Importer:
         last_camera_lens = {}
         last_camera_dof = {}
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
+
+        # Cache authored source-key positions once. The evaluator bake may visit
+        # thousands of samples; rebuilding keyframe lists and linearly scanning
+        # them inside every timeline/sample iteration made this path needlessly
+        # expensive on long projects.
+        authored_key_frames = {
+            tid: frozenset(round(float(position), 5) for position in timeline.keyframe_positions())
+            for tid, timeline in proj.timelines.items()
+        }
+
+        # Resolve each rig bone's source timeline once instead of scanning every
+        # rig timeline for every bone at every sampled frame.
+        bone_source_timelines = {}
+        for root_id, rig in self.rigs.items():
+            by_bone = {}
+            for tid, spec in rig["bones"].items():
+                source_timeline = proj.timelines.get(tid)
+                if source_timeline is None:
+                    continue
+                by_bone[spec[0]] = source_timeline
+                if spec[1]:
+                    by_bone[spec[1]] = source_timeline
+            bone_source_timelines[root_id] = by_bone
+
         for f in frames:
             source_frame = self._source_frame(f)
             states = mi_data.evaluate(proj, source_frame, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
@@ -2823,10 +2847,7 @@ class Importer:
                     camera_data = obj.data
                     camera_data["mi_source_timeline_id"] = str(tl.id)
                     camera_data["mi_source_timeline_name"] = str(tl.name or "Camera")
-                    camera_authored_key = any(
-                        abs(source_frame - key_frame) < 1e-5
-                        for key_frame in tl.keyframe_positions()
-                    )
+                    camera_authored_key = round(source_frame, 5) in authored_key_frames.get(tid, ())
                     self._store_camera_source_values(
                         camera_data, states[tid].values, frame=f,
                         force=camera_authored_key or f == frames[-1]
@@ -2862,7 +2883,7 @@ class Importer:
                 # Compare against the last *inserted* key, not the previous
                 # evaluated frame. Comparing adjacent samples can suppress every
                 # key in a slow/eased motion when each per-frame delta is tiny.
-                authored_key = any(abs(source_frame - key_frame) < 1e-5 for key_frame in tl.keyframe_positions())
+                authored_key = round(source_frame, 5) in authored_key_frames.get(tid, ())
                 changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                     sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
@@ -2888,9 +2909,8 @@ class Importer:
                     prev = last_bone.get((root_id, n))
                     pb.rotation_mode = 'XYZ'
                     euler = rot.to_euler('XYZ', prev[1] if prev is not None else None)
-                    source_tid = next((tid for tid, spec in rig['bones'].items() if n in (spec[0], spec[1])), None)
-                    source_timeline = proj.timelines.get(source_tid) if source_tid else None
-                    authored_key = source_timeline is not None and any(abs(source_frame - key_frame) < 1e-5 for key_frame in source_timeline.keyframe_positions())
+                    source_timeline = bone_source_timelines.get(root_id, {}).get(n)
+                    authored_key = source_timeline is not None and round(source_frame, 5) in authored_key_frames.get(source_timeline.id, ())
                     changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                         sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
