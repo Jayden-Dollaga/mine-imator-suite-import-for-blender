@@ -713,6 +713,8 @@ class Project:
 def _mimodel_as_project(path, model):
     """Envuelve un .mimodel suelto en un proyecto con una timeline por parte
     (lo mismo que hace Mine-imator al añadir el modelo a la escena)."""
+    if not isinstance(model, dict):
+        raise ValueError("The .mimodel root must be a JSON object: " + os.path.basename(path))
     if not isinstance(model.get('parts'), list):
         raise ValueError("The .mimodel has no parts: " + os.path.basename(path))
     name = model.get('name') or os.path.splitext(os.path.basename(path))[0]
