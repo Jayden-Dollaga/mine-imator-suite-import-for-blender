@@ -941,6 +941,28 @@ class MIBRIDGE_PT_environment_wind(Panel):
 
 
 
+class MIBRIDGE_PT_project_timing(Panel):
+    bl_label = "Project timing"
+    bl_idname = "MIBRIDGE_PT_project_timing"
+    bl_parent_id = "MIBRIDGE_PT_panel"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Project Settings"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        scene = context.scene
+        layout = self.layout
+        source_tempo = scene.get("mi_project_tempo")
+        if source_tempo is None:
+            layout.label(text="Import a Mine-imator project to detect its tempo.", icon="INFO")
+        else:
+            layout.label(text=f"Mine-imator tempo: {float(source_tempo):g} FPS", icon="TIME")
+        layout.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
+        layout.label(text="0 uses the source tempo; changing FPS preserves animation duration.")
+
+
+
 class MIBRIDGE_PT_render_settings(Panel):
     bl_label = "Render Settings"
     bl_idname = "MIBRIDGE_PT_render_settings"
@@ -952,17 +974,6 @@ class MIBRIDGE_PT_render_settings(Panel):
         scene = context.scene
         render = scene.render
         layout = self.layout
-        project_tempo = scene.get("mi_project_tempo")
-        box = layout.box()
-        box.label(text="Project timing", icon="TIME")
-        if project_tempo is None:
-            box.label(text="Import a Mine-imator project to read its tempo", icon="INFO")
-        else:
-            box.label(text=f"Mine-imator tempo: {float(project_tempo):g} FPS")
-        box.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
-        box.label(text="0 uses the source tempo; duration is preserved.")
-
-        layout.separator()
         layout.label(text="Output dimensions", icon="IMAGE")
         row = layout.row(align=True)
         row.prop(render, "resolution_x", text="Width")
@@ -1084,6 +1095,7 @@ CLASSES = (
     MIBRIDGE_OT_apply_environment,
     MIBRIDGE_PT_panel,
     MIBRIDGE_PT_import_options,
+    MIBRIDGE_PT_project_timing,
     MIBRIDGE_PT_environment,
     MIBRIDGE_PT_environment_sunlight,
     MIBRIDGE_PT_environment_sky,
