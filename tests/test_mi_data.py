@@ -93,8 +93,8 @@ class TransitionNormalizationTests(unittest.TestCase):
             "id": "stepped",
             "type": "text",
             "keyframes": {
-                "0": {"TEXT": "First", "TEXTURE_OBJ": "texture_a", "RGB_MUL": [0.0, 0.0, 0.0]},
-                "10": {"TEXT": "Second", "TEXTURE_OBJ": "texture_b", "RGB_MUL": [1.0, 1.0, 1.0]},
+                "0": {"TEXT": "First", "TEXTURE_OBJ": "texture_a", "RGB_MUL": "000000"},
+                "10": {"TEXT": "Second", "TEXTURE_OBJ": "texture_b", "RGB_MUL": "FFFFFF"},
             },
         }, 34)
         middle = timeline.values_at(5)
