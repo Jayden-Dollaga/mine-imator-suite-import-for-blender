@@ -31,6 +31,7 @@ class Options:
         self.frame = int(kw.get('frame', 0))
         self.animation = bool(kw.get('animation', True))
         self.anim_step = max(1, int(kw.get('anim_step', 1)))
+        self.project_tempo = max(0.0, min(1000.0, float(kw.get('project_tempo', 0.0))))
         self.scene_fps = max(0, min(1000, int(kw.get('scene_fps', 0))))
         self.unit_scale = float(kw.get('unit_scale', 1.0 / 16.0))
         self.import_hidden = bool(kw.get('import_hidden', True))
@@ -1254,11 +1255,13 @@ class Importer:
 
         scene = context.scene
         # Mine-imator tempo is source time; Blender FPS is output sampling.
-        source_tempo = max(1.0, float(proj.tempo or 24.0))
+        file_tempo = max(1.0, float(proj.tempo or 24.0))
+        source_tempo = max(1.0, float(opt.project_tempo or file_tempo))
         output_fps = max(1, min(1000, int(self.opt.scene_fps or round(source_tempo))))
         scene.render.fps = output_fps
         scene.render.fps_base = 1.0
         scene["mi_project_tempo"] = source_tempo
+        scene["mi_project_file_tempo"] = file_tempo
         scene["mi_output_fps"] = output_fps
         self.source_tempo = source_tempo
         self.output_fps = output_fps
