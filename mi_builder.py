@@ -2697,7 +2697,8 @@ class Importer:
 
         curves = Importer._action_fcurves(owner)
         for curve in curves:
-            points = list(curve.keyframe_points)
+            curve.update()
+            points = sorted(curve.keyframe_points, key=lambda point: float(point.co.x))
             if curve.data_path in {"hide_viewport", "hide_render", "dof.use_dof", '["mi_dof_fringe"]'}:
                 for point in points:
                     point.interpolation = "CONSTANT"
@@ -3090,7 +3091,8 @@ class Importer:
                 continue
 
             for index, point in enumerate(points):
-                source_frame = self._source_frame(float(point.co.x))
+                point_frame = float(point.co.x)
+                source_frame = self._source_frame(point_frame)
                 source_key = mi_animation.keyframe_at(timeline, source_frame, tolerance=1e-5)
                 if source_key is None:
                     continue
@@ -3108,9 +3110,9 @@ class Importer:
                     continue
                 next_point = points[index + 1]
                 next_frame = float(next_point.co.x)
-                if next_frame <= frame:
+                if next_frame <= point_frame:
                     continue
-                duration = next_frame - frame
+                duration = next_frame - point_frame
                 delta = float(next_point.co.y - point.co.y)
                 in_x = float(values.get("EASE_IN_X", 1.0) if values.get("EASE_IN_X") is not None else 1.0)
                 in_y = float(values.get("EASE_IN_Y", 0.0) if values.get("EASE_IN_Y") is not None else 0.0)
@@ -3118,8 +3120,8 @@ class Importer:
                 out_y = float(values.get("EASE_OUT_Y", 1.0) if values.get("EASE_OUT_Y") is not None else 1.0)
                 point.handle_right_type = "FREE"
                 next_point.handle_left_type = "FREE"
-                point.handle_right = (frame + in_x * duration, point.co.y + in_y * delta)
-                next_point.handle_left = (frame + out_x * duration, point.co.y + out_y * delta)
+                point.handle_right = (point_frame + in_x * duration, point.co.y + in_y * delta)
+                next_point.handle_left = (point_frame + out_x * duration, point.co.y + out_y * delta)
             curve.update()
 
     def import_native_animation(self, scene):
