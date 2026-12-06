@@ -710,11 +710,24 @@ def _draw_settings(layout: bpy.types.UILayout, settings: MIBRIDGE_PG_settings, c
 
 
 class MIBRIDGE_PT_panel(Panel):
-    bl_label = "Project Settings"
+    bl_label = "Project Properties"
     bl_idname = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Project Settings"
+    bl_category = "MI Bridge"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        self.layout.label(text="Mine-imator project configuration", icon="SETTINGS")
+
+
+class MIBRIDGE_PT_project_settings(Panel):
+    bl_label = "Project Settings"
+    bl_idname = "MIBRIDGE_PT_project_settings"
+    bl_parent_id = "MIBRIDGE_PT_panel"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "MI Bridge"
 
     def draw(self, context):
         _draw_settings(self.layout, context.scene.mi_bridge, context)
@@ -723,10 +736,10 @@ class MIBRIDGE_PT_panel(Panel):
 class MIBRIDGE_PT_import_options(Panel):
     bl_label = "Pose, Rigging and Animation"
     bl_idname = "MIBRIDGE_PT_import_options"
-    bl_parent_id = "MIBRIDGE_PT_panel"
+    bl_parent_id = "MIBRIDGE_PT_project_settings"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Project Settings"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -764,7 +777,8 @@ class MIBRIDGE_PT_environment(Panel):
     bl_idname = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
+    bl_parent_id = "MIBRIDGE_PT_panel"
 
     @classmethod
     def poll(cls, context):
@@ -787,7 +801,7 @@ class MIBRIDGE_PT_environment_sunlight(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -803,7 +817,7 @@ class MIBRIDGE_PT_environment_sky(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
 
     def draw(self, context):
         env = context.scene.mi_environment
@@ -833,7 +847,7 @@ class MIBRIDGE_PT_environment_clouds(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -856,7 +870,7 @@ class MIBRIDGE_PT_environment_ground(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
 
     def draw_header(self, context):
         self.layout.prop(context.scene.mi_environment, "ground_show", text="")
@@ -882,7 +896,7 @@ class MIBRIDGE_PT_environment_colors(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -897,7 +911,7 @@ class MIBRIDGE_PT_environment_fog(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -923,7 +937,7 @@ class MIBRIDGE_PT_environment_wind(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Environment"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -944,10 +958,10 @@ class MIBRIDGE_PT_environment_wind(Panel):
 class MIBRIDGE_PT_project_timing(Panel):
     bl_label = "Project timing"
     bl_idname = "MIBRIDGE_PT_project_timing"
-    bl_parent_id = "MIBRIDGE_PT_panel"
+    bl_parent_id = "MIBRIDGE_PT_project_settings"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Project Settings"
+    bl_category = "MI Bridge"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -966,9 +980,10 @@ class MIBRIDGE_PT_project_timing(Panel):
 class MIBRIDGE_PT_render_settings(Panel):
     bl_label = "Render Settings"
     bl_idname = "MIBRIDGE_PT_render_settings"
+    bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Render Settings"
+    bl_category = "MI Bridge"
 
     def draw(self, context):
         scene = context.scene
@@ -991,9 +1006,10 @@ class MIBRIDGE_PT_render_settings(Panel):
 class MIBRIDGE_PT_library(Panel):
     bl_label = "Library"
     bl_idname = "MIBRIDGE_PT_library"
+    bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Library"
+    bl_category = "MI Bridge"
 
     def draw(self, context):
         layout = self.layout
@@ -1010,11 +1026,12 @@ class MIBRIDGE_PT_library(Panel):
 
 
 class MIBRIDGE_PT_resources(Panel):
-    bl_label = "Resources"
+    bl_label = "Resource"
     bl_idname = "MIBRIDGE_PT_resources"
+    bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Resource"
+    bl_category = "MI Bridge"
 
     def draw(self, context):
         layout = self.layout
@@ -1157,11 +1174,11 @@ CAMERA_PROPERTY_LABELS = {
 
 
 class MIBRIDGE_PT_camera(Panel):
-    bl_label = "Camera"
+    bl_label = "Camera Properties"
     bl_idname = "MIBRIDGE_PT_camera"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Camera"
+    bl_category = "MI Bridge"
 
     @classmethod
     def poll(cls, context):
@@ -1221,6 +1238,7 @@ CLASSES = (
     MIBRIDGE_OT_reload_environment,
     MIBRIDGE_OT_apply_environment,
     MIBRIDGE_PT_panel,
+    MIBRIDGE_PT_project_settings,
     MIBRIDGE_PT_import_options,
     MIBRIDGE_PT_project_timing,
     MIBRIDGE_PT_environment,
