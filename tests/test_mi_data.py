@@ -76,6 +76,20 @@ class TransitionNormalizationTests(unittest.TestCase):
         self.assertEqual(timeline.keyframe_positions(), [0.25, 2.75])
         self.assertAlmostEqual(timeline.values_at(1.5)["POS_X"], 3.0, places=7)
 
+    def test_keyframes_are_sorted_numerically_not_by_json_string_order(self):
+        timeline = mi_data.Timeline({
+            "id": "unordered",
+            "type": "shape",
+            "keyframes": {
+                "100": {"POS_X": 100.0, "TRANSITION": "instant"},
+                "20": {"POS_X": 20.0, "TRANSITION": "instant"},
+                "3": {"POS_X": 3.0, "TRANSITION": "instant"},
+            },
+        }, 34)
+        self.assertEqual(timeline.keyframe_positions(), [3.0, 20.0, 100.0])
+        self.assertEqual(timeline.values_at(10.0)["POS_X"], 3.0)
+        self.assertEqual(timeline.values_at(20.0)["POS_X"], 20.0)
+
     def test_non_finite_keyframe_positions_are_ignored(self):
         timeline = mi_data.Timeline({
             "id": "invalid",
