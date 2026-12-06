@@ -575,8 +575,10 @@ class Timeline:
         if isinstance(kfs, dict):
             for pos, vals in kfs.items():
                 try:
-                    frame = int(float(pos))
-                except ValueError:
+                    frame = float(pos)
+                    if not math.isfinite(frame):
+                        continue
+                except (TypeError, ValueError, OverflowError):
                     continue
                 v = dict(self.value_default)
                 load_values(vals, v, load_format)
