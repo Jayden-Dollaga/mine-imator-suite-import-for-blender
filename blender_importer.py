@@ -1135,11 +1135,7 @@ class SceneImporter:
 
 
     def _setup_camera_compositor(self) -> None:
-        """Build Blender compositor equivalents for the active Mine-imator camera effects.
-
-        Mine-imator's effects are custom shaders; these nodes are intentionally documented
-        approximations, not claims of pixel-identical shader reproduction.
-        """
+        """Build version-compatible Blender compositor approximations for MI camera effects."""
         scene = self.context.scene
         camera = scene.camera
         if camera is None or camera.type != "CAMERA":
@@ -1153,88 +1149,147 @@ class SceneImporter:
         if not any((bloom, vignette, chromatic, distortion)):
             return
 
-        scene.use_nodes = True
-        tree = scene.node_tree
+        # Blender 5.0 moved compositor trees out of Scene.node_tree and into
+        # standalone CompositorNodeTree datablocks. Keep the 4.x path as well.
+        if hasattr(scene, "compositing_node_group"):
+            tree = bpy.data.node_groups.new("Mine-imator Compositor", "CompositorNodeTree")
+            scene.compositing_node_group = tree
+            tree.interface.new_socket(
+                name="Image", in_out="OUTPUT", socket_type="NodeSocketColor"
+            )
+            output = tree.nodes.new("NodeGroupOutput")
+            output.location = (650, 100)
+            output_socket = output.inputs.get("Image")
+        else:
+            scene.use_nodes = True
+            tree = scene.node_tree
+            output = tree.nodes.new("CompositorNodeComposite")
+            output.location = (650, 100)
+            output_socket = output.inputs.get("Image")
+
         nodes, links = tree.nodes, tree.links
         nodes.clear()
+        # Recreate the output after clearing; Blender 5.x requires a group output.
+        if hasattr(scene, "compositing_node_group"):
+            output = nodes.new("NodeGroupOutput")
+            output.location = (650, 100)
+            output_socket = output.inputs.get("Image")
+        else:
+            output = nodes.new("CompositorNodeComposite")
+            output.location = (650, 100)
+            output_socket = output.inputs.get("Image")
+
         render = nodes.new("CompositorNodeRLayers")
         render.name = "Mine-imator Source"
         render.label = "Mine-imator source render"
         render.location = (-700, 100)
-        output = nodes.new("CompositorNodeComposite")
-        output.location = (650, 100)
         current = render.outputs.get("Image")
+        applied = []
 
         if bloom:
-            glow = nodes.new("CompositorNodeGlare")
-            glow.name = "MI Bloom Approximation"
-            glow.label = "Mine-imator Bloom (Glare approximation)"
-            glow.glare_type = "FOG_GLOW"
             try:
-                glow.quality = "HIGH"
-            except (AttributeError, TypeError):
-                pass
-            threshold = glow.inputs.get("Threshold")
-            if threshold is not None:
-                threshold.default_value = 1.0
-            size = glow.inputs.get("Size")
-            if size is not None:
-                size.default_value = 0.5
-            glow.location = (-430, 100)
-            links.new(current, glow.inputs.get("Image"))
-            current = glow.outputs.get("Image")
+                glow = nodes.new("CompositorNodeGlare")
+                glow.name = "MI Bloom Approximation"
+                glow.label = "Mine-imator Bloom (Glare approximation)"
+                if hasattr(glow, "glare_type"):
+                    glow.glare_type = "FOG_GLOW"
+                if hasattr(glow, "quality"):
+                    glow.quality = "HIGH"
+                threshold = glow.inputs.get("Threshold")
+                if threshold is not None:
+                    threshold.default_value = 1.0
+                size = glow.inputs.get("Size")
+                if size is not None:
+                    size.default_value = 0.5
+                glow.location = (-430, 100)
+                links.new(current, glow.inputs.get("Image"))
+                current = glow.outputs.get("Image")
+                applied.append("bloom")
+            except Exception as exc:
+                self.report.fallbacks.append(f"Bloom compositor approximation skipped: {exc}")
 
         if chromatic or distortion:
-            lens = nodes.new("CompositorNodeLensdist")
-            lens.name = "MI Lens Distortion"
-            lens.label = "Mine-imator lens distortion / chromatic aberration"
-            lens.location = (-170, 100)
-            distortion_socket = lens.inputs.get("Distortion")
-            dispersion_socket = lens.inputs.get("Dispersion")
-            if distortion_socket is not None:
-                distortion_socket.default_value = 0.015 if distortion else 0.0
-            if dispersion_socket is not None:
-                dispersion_socket.default_value = 0.01 if chromatic else 0.0
-            links.new(current, lens.inputs.get("Image"))
-            current = lens.outputs.get("Image")
+            try:
+                lens = nodes.new("CompositorNodeLensdist")
+                lens.name = "MI Lens Distortion"
+                lens.label = "Mine-imator lens distortion / chromatic aberration"
+                lens.location = (-170, 100)
+                distortion_socket = lens.inputs.get("Distortion")
+                dispersion_socket = lens.inputs.get("Dispersion")
+                if distortion_socket is not None:
+                    distortion_socket.default_value = 0.015 if distortion else 0.0
+                if dispersion_socket is not None:
+                    dispersion_socket.default_value = 0.01 if chromatic else 0.0
+                links.new(current, lens.inputs.get("Image"))
+                current = lens.outputs.get("Image")
+                if chromatic:
+                    applied.append("chromatic aberration")
+                if distortion:
+                    applied.append("lens distortion")
+            except Exception as exc:
+                self.report.fallbacks.append(f"Lens compositor approximation skipped: {exc}")
 
         if vignette:
-            ellipse = nodes.new("CompositorNodeEllipseMask")
-            ellipse.name = "MI Vignette Shape"
-            ellipse.label = "Mine-imator vignette mask (approximation)"
-            ellipse.x = 0.5
-            ellipse.y = 0.5
-            ellipse.width = 0.88
-            ellipse.height = 0.88
-            ellipse.location = (-150, -220)
+            try:
+                ellipse = nodes.new("CompositorNodeEllipseMask")
+                ellipse.name = "MI Vignette Shape"
+                ellipse.label = "Mine-imator vignette mask (approximation)"
+                ellipse.x = 0.5
+                ellipse.y = 0.5
+                ellipse.width = 0.88
+                ellipse.height = 0.88
+                ellipse.location = (-150, -220)
 
-            blur = nodes.new("CompositorNodeBlur")
-            blur.name = "MI Vignette Feather"
-            blur.filter_type = "GAUSS"
-            blur.size_x = 180
-            blur.size_y = 180
-            blur.location = (50, -220)
-            links.new(ellipse.outputs.get("Mask"), blur.inputs.get("Image"))
+                blur = nodes.new("CompositorNodeBlur")
+                blur.name = "MI Vignette Feather"
+                blur.filter_type = "GAUSS"
+                blur.size_x = 180
+                blur.size_y = 180
+                blur.location = (50, -220)
+                links.new(ellipse.outputs.get("Mask"), blur.inputs.get("Image"))
 
-            multiply = nodes.new("CompositorNodeMixRGB")
-            multiply.name = "MI Vignette"
-            multiply.label = "Mine-imator vignette (soft multiply)"
-            multiply.blend_type = "MULTIPLY"
-            multiply.inputs[0].default_value = 1.0
-            multiply.location = (350, 100)
-            links.new(current, multiply.inputs[1])
-            links.new(blur.outputs.get("Image"), multiply.inputs[2])
-            current = multiply.outputs.get("Image")
+                # MixRGB was removed in Blender 5.0; use the replacement Mix node
+                # where available, while retaining the legacy node on Blender 4.x.
+                try:
+                    multiply = nodes.new("CompositorNodeMix")
+                    multiply.data_type = "RGBA"
+                    multiply.blend_type = "MULTIPLY"
+                    factor_socket = multiply.inputs.get("Factor")
+                    if factor_socket is not None:
+                        factor_socket.default_value = 1.0
+                    a_socket = multiply.inputs.get("A")
+                    b_socket = multiply.inputs.get("B")
+                except Exception:
+                    multiply = nodes.new("CompositorNodeMixRGB")
+                    multiply.blend_type = "MULTIPLY"
+                    multiply.inputs[0].default_value = 1.0
+                    a_socket = multiply.inputs[1]
+                    b_socket = multiply.inputs[2]
+                multiply.name = "MI Vignette"
+                multiply.label = "Mine-imator vignette (soft multiply)"
+                multiply.location = (350, 100)
+                links.new(current, a_socket)
+                links.new(blur.outputs.get("Image"), b_socket)
+                current = multiply.outputs.get("Result") or multiply.outputs.get("Image")
+                applied.append("vignette")
+            except Exception as exc:
+                self.report.fallbacks.append(f"Vignette compositor approximation skipped: {exc}")
 
-        links.new(current, output.inputs.get("Image"))
-        data["mi_compositor_approximation"] = "Blender compositor approximation; Mine-imator shader parity is not guaranteed"
-        self.report.notes.append(
-            "Camera post-processing: compositor approximations enabled for "
-            + ", ".join(name for name, state in (
-                ("bloom", bloom), ("vignette", vignette),
-                ("chromatic aberration", chromatic), ("lens distortion", distortion),
-            ) if state)
+        if current is not None and output_socket is not None:
+            links.new(current, output_socket)
+        data["mi_compositor_approximation"] = (
+            "Blender compositor approximation; Mine-imator shader parity is not guaranteed"
         )
+        if applied:
+            self.report.notes.append(
+                "Camera post-processing: compositor approximations enabled for "
+                + ", ".join(applied)
+            )
+        if len(applied) < sum((bloom, vignette, chromatic, distortion)):
+            self.report.notes.append(
+                "Some Mine-imator camera effects were not recreated because their compositor "
+                "nodes are unavailable in this Blender version; see fallback warnings"
+            )
 
     def _ensure_static(self) -> None:
         if not self.root_collection:
