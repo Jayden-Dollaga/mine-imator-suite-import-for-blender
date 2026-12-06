@@ -56,7 +56,8 @@ class ImportOptions:
     frame: int = 0
     animation: bool = True
     anim_step: int = 1
-    scene_fps: int = 0  # 0 = use Mine-imator project tempo
+    project_tempo: float = 0.0  # 0 = use the tempo stored in the Mine-imator project
+    scene_fps: int = 0  # 0 = match the selected project tempo
     unit_scale: float = 1.0 / 16.0
     import_hidden: bool = True
     pack_textures: bool = True
@@ -953,7 +954,7 @@ class SceneImporter:
         mi_options = mi_builder.Options(
             version=options.version, mi_dir=self.mineimator_dir(), asset_zip=options.asset_pack_path,
             frame=options.frame, animation=options.animation, anim_step=options.anim_step,
-            scene_fps=options.scene_fps,
+            project_tempo=options.project_tempo, scene_fps=options.scene_fps,
             unit_scale=options.unit_scale, import_hidden=options.import_hidden,
             pack_textures=options.pack_textures, merge_vertices=options.merge_vertices,
             depth_masks=options.depth_masks, rig=options.rig, ik=options.ik, ik_keep_pose=options.ik_keep_pose,
