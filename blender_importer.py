@@ -1141,7 +1141,7 @@ class SceneImporter:
         if camera is None or camera.type != "CAMERA":
             return
         data = camera.data
-        enabled = lambda name: bool(data.get("mi_" + name.lower(), False))
+        enabled = lambda name: bool(data.get("mi_cam_" + name, data.get("mi_" + name.lower(), False)))
         bloom = enabled("CAM_BLOOM")
         vignette = enabled("CAM_VIGNETTE")
         chromatic = enabled("CAM_CA")
@@ -1192,10 +1192,10 @@ class SceneImporter:
                     glow.quality = "HIGH"
                 threshold = glow.inputs.get("Threshold")
                 if threshold is not None:
-                    threshold.default_value = 1.0
+                    threshold.default_value = float(data.get("mi_cam_CAM_BLOOM_THRESHOLD", 0.85))
                 size = glow.inputs.get("Size")
                 if size is not None:
-                    size.default_value = 0.5
+                    size.default_value = max(0.0, min(1.0, float(data.get("mi_cam_CAM_BLOOM_RADIUS", 1.0))))
                 glow.location = (-430, 100)
                 links.new(current, glow.inputs.get("Image"))
                 current = glow.outputs.get("Image")
@@ -1212,9 +1212,13 @@ class SceneImporter:
                 distortion_socket = lens.inputs.get("Distortion")
                 dispersion_socket = lens.inputs.get("Dispersion")
                 if distortion_socket is not None:
-                    distortion_socket.default_value = 0.015 if distortion else 0.0
+                    distortion_socket.default_value = (
+                        float(data.get("mi_cam_CAM_DISTORT_AMOUNT", 0.05)) if distortion else 0.0
+                    )
                 if dispersion_socket is not None:
-                    dispersion_socket.default_value = 0.01 if chromatic else 0.0
+                    dispersion_socket.default_value = (
+                        float(data.get("mi_cam_CAM_CA_BLUR_AMOUNT", 0.05)) if chromatic else 0.0
+                    )
                 links.new(current, lens.inputs.get("Image"))
                 current = lens.outputs.get("Image")
                 if chromatic:
@@ -1231,15 +1235,17 @@ class SceneImporter:
                 ellipse.label = "Mine-imator vignette mask (approximation)"
                 ellipse.x = 0.5
                 ellipse.y = 0.5
-                ellipse.width = 0.88
-                ellipse.height = 0.88
+                vignette_radius = max(0.0, min(1.0, float(data.get("mi_cam_CAM_VIGNETTE_RADIUS", 1.0))))
+                ellipse.width = max(0.05, min(1.0, 0.5 + vignette_radius * 0.5))
+                ellipse.height = ellipse.width
                 ellipse.location = (-150, -220)
 
                 blur = nodes.new("CompositorNodeBlur")
                 blur.name = "MI Vignette Feather"
                 blur.filter_type = "GAUSS"
-                blur.size_x = 180
-                blur.size_y = 180
+                vignette_softness = max(0.0, min(1.0, float(data.get("mi_cam_CAM_VIGNETTE_SOFTNESS", 0.5))))
+                blur.size_x = max(1, round(180 * vignette_softness))
+                blur.size_y = blur.size_x
                 blur.location = (50, -220)
                 links.new(ellipse.outputs.get("Mask"), blur.inputs.get("Image"))
 
