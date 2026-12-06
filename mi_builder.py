@@ -2760,8 +2760,26 @@ class Importer:
                 curve_timeline = bone_timelines.get(bone_name)
 
             for point in points:
-                transition = Importer._transition_at(curve_timeline, self._source_frame(point.co.x))
-                point.interpolation = mi_animation.baked_interpolation(transition)
+                source_frame = self._source_frame(point.co.x)
+                source_key = mi_animation.keyframe_at(
+                    curve_timeline, source_frame, tolerance=1e-5
+                )
+                transition_timeline = curve_timeline
+                # A baked child transform can be driven by an animated parent.
+                # If this sample is not the child's own authored key, check its
+                # ancestors so their instant boundaries are not lost.
+                while source_key is None and transition_timeline is not None and transition_timeline.parent:
+                    transition_timeline = self.project.timelines.get(transition_timeline.parent)
+                    source_key = mi_animation.keyframe_at(
+                        transition_timeline, source_frame, tolerance=1e-5
+                    ) if transition_timeline is not None else None
+                transition = (
+                    source_key.values.get("TRANSITION", "linear")
+                    if source_key is not None else "linear"
+                )
+                point.interpolation = mi_animation.baked_interpolation(
+                    transition, authored_key=source_key is not None
+                )
             curve.update()
 
     def _can_import_native_animation(self):
