@@ -1339,7 +1339,8 @@ class Importer:
                     continue
                 sockets = {}
                 for name in ('Base Color', 'Alpha', 'Roughness', 'Metallic',
-                             'Subsurface Weight', 'Subsurface', 'Emission Strength'):
+                             'Subsurface Weight', 'Subsurface', 'Emission Color',
+                             'Emission', 'Emission Strength'):
                     socket = _find_socket(bsdf.inputs, name)
                     if socket is not None and not socket.is_linked:
                         sockets[name] = {
@@ -1348,7 +1349,7 @@ class Importer:
                                     else float(socket.default_value),
                             'path': socket.path_from_id('default_value'),
                         }
-                node_targets.setdefault(tid, []).append((tree, sockets))
+                node_targets.setdefault(tid, []).append((tree, sockets, tuple(material.diffuse_color)))
 
         state_cache = {}
         for source_frame in source_samples:
@@ -1377,7 +1378,7 @@ class Importer:
                 )
                 alpha_ratio = current_alpha / base_alpha if abs(base_alpha) > 1e-6 else 1.0
                 frame = self._output_frame(source_frame)
-                for tree, sockets in material_targets:
+                for tree, sockets, diffuse_color in material_targets:
                     assignments = {
                         'Base Color': lambda base: (
                             base[0] * ratio[0], base[1] * ratio[1], base[2] * ratio[2], base[3]
@@ -1387,6 +1388,14 @@ class Importer:
                         'Metallic': lambda _base: max(0.0, min(1.0, float(values.get('METALLIC', 0.0) or 0.0))),
                         'Subsurface Weight': lambda _base: max(0.0, min(1.0, float(values.get('SUBSURFACE', 0.0) or 0.0))),
                         'Subsurface': lambda _base: max(0.0, min(1.0, float(values.get('SUBSURFACE', 0.0) or 0.0))),
+                        'Emission Color': lambda _base: (
+                            diffuse_color[0] * ratio[0], diffuse_color[1] * ratio[1],
+                            diffuse_color[2] * ratio[2], diffuse_color[3]
+                        ),
+                        'Emission': lambda _base: (
+                            diffuse_color[0] * ratio[0], diffuse_color[1] * ratio[1],
+                            diffuse_color[2] * ratio[2], diffuse_color[3]
+                        ),
                         'Emission Strength': lambda _base: max(0.0, float(values.get('EMISSIVE', 0.0) or 0.0)),
                     }
                     for name, target in sockets.items():
@@ -1394,8 +1403,11 @@ class Importer:
                         socket.default_value = assignments[name](target['base'])
                         tree.keyframe_insert(data_path=target['path'], frame=frame)
 
-            for tree, _sockets in material_targets:
+            for tree, _sockets, _diffuse in material_targets:
                 self._set_baked_interpolation(tree, timeline)
+
+        self.log("Animated PBR materials: %d object timelines, %d private material datablocks" %
+                 (len(node_targets), sum(len(items) for items in node_targets.values())))
 
     def _build_text_variants(self, timeline, primary, collection):
         """Represent stepped Mine-imator TEXT changes with switchable Blender text objects."""
