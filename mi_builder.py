@@ -2956,7 +2956,7 @@ class Importer:
                 # Compare against the last *inserted* key, not the previous
                 # evaluated frame. Comparing adjacent samples can suppress every
                 # key in a slow/eased motion when each per-frame delta is tiny.
-                authored_key = round(source_frame, 5) in authored_key_frames.get(tid, ())
+                authored_key = is_authored_key(tid, source_frame)
                 changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                     sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
