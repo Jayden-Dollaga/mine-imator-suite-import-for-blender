@@ -1514,9 +1514,41 @@ class Importer:
             self.extras.finalize(self)
         self.distribute_collections()
 
-        # Audio import must run after the project FPS is applied and before the
-        # final scene is handed back to Blender.
-        self.import_audio(scene)
+        # Audio strips belong to the imported scene's SequenceEditor. Since
+        # Blender 5.0, each workspace has a separate Sequencer Scene selector;
+        # creating scene.sequence_editor alone does not make that scene visible
+        # in the workspace's Video Sequencer. Link workspaces that actually
+        # contain a Sequencer editor to the scene we just populated.
+        audio_count = self.import_audio(scene)
+        if audio_count:
+            linked_workspaces = 0
+            for workspace in bpy.data.workspaces:
+                has_sequencer = any(
+                    area.type == 'SEQUENCE_EDITOR'
+                    for screen in workspace.screens
+                    for area in screen.areas
+                )
+                if not has_sequencer:
+                    continue
+                try:
+                    workspace.sequencer_scene = scene
+                    linked_workspaces += 1
+                except (AttributeError, TypeError, ValueError) as exc:
+                    self.log("Warning: could not link workspace '%s' to the imported audio sequence: %s"
+                             % (workspace.name, exc))
+
+            # Some Blender layouts expose the current workspace even if its
+            # screen is not included in the workspace screen collection yet.
+            workspace = getattr(context, "workspace", None)
+            if workspace is not None and not getattr(workspace, "sequencer_scene", None):
+                try:
+                    workspace.sequencer_scene = scene
+                    linked_workspaces += 1
+                except (AttributeError, TypeError, ValueError):
+                    pass
+
+            self.log("Audio sequencer scene: '%s' linked to %d workspace(s)"
+                     % (scene.name, linked_workspaces))
 
         if opt.animation:
             if self._can_import_native_animation():
