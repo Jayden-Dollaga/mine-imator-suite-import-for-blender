@@ -1235,7 +1235,9 @@ class MIBRIDGE_PT_camera(Panel):
             layout.label(text="Lens dirt texture reference is retained in the source timeline; texture relinking is not yet exposed.", icon="INFO")
         layout.separator()
         layout.label(text="Source values are stored on this camera and keyframed on import.", icon="KEYFRAME")
-        layout.label(text="Blender render effects are not yet a pixel-identical Mine-imator match.", icon="INFO")
+        if camera.get("mi_cam_CAM_DOF", False):
+            layout.label(text="Mine-imator DOF is preserved; Blender DOF is disabled to prevent incorrect heavy blur.", icon="INFO")
+        layout.label(text="Post-processing remains a Blender approximation, not pixel-identical shader parity.", icon="INFO")
 
 
 def _menu_import(self, _context):
