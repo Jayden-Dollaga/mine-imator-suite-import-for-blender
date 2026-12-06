@@ -2329,16 +2329,17 @@ class Importer:
     def _apply_camera_dof(camera_data, values, frame=None):
         """Transfer MI focus/aperture values without introducing Blender's default heavy blur."""
         dof = camera_data.dof
-        dof.use_dof = bool(values.get("CAM_DOF", False))
+        # Mine-imator DOF is a depth-buffer circle-of-confusion shader with independent
+        # near/far ranges and fade distances. Blender's optical f-stop model is not an
+        # equivalent; enabling it here produced visibly excessive, incorrect blur.
+        # Keep the source controls editable and avoid changing the imported image until
+        # the Mine-imator CoC compositor pass is implemented.
+        dof.use_dof = False
         depth = max(0.01, float(values.get("CAM_DOF_DEPTH", 0.0) or 0.0) / core.MI_UNITS_PER_BLOCK)
         dof.focus_distance = depth
-
-        # Mine-imator's CAM_DOF_BLUR_SIZE is a normalized shader control, not an f-stop.
-        # Blender's default f/2.8 can produce dramatically stronger blur than MI's default
-        # 0.01. Use a conservative inverse mapping: 0.01 -> f/100, 0.1 -> f/10.
-        # This is a compatibility approximation; source controls remain stored verbatim.
         blur_size = max(0.0, float(values.get("CAM_DOF_BLUR_SIZE", 0.01) or 0.0))
-        dof.aperture_fstop = max(1.0, min(128.0, 1.0 / max(blur_size, 1.0 / 128.0)))
+        dof.aperture_fstop = 128.0
+        camera_data["mi_dof_native_approximation_enabled"] = False
         blade_amount = int(max(0, min(16, values.get("CAM_BLADE_AMOUNT", 0) or 0)))
         if blade_amount >= 3:
             dof.aperture_blades = blade_amount
