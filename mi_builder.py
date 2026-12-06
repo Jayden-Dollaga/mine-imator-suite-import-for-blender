@@ -1159,7 +1159,7 @@ class Importer:
                         timeline.name or os.path.basename(filepath),
                         filepath,
                         channel,
-                        int(key.position),
+                        int(round(self._output_frame(key.position))),
                     )
                 except (AttributeError, RuntimeError, TypeError) as exc:
                     self.log("Warning: could not create audio strip '%s': %s" %
@@ -1248,10 +1248,22 @@ class Importer:
             self.log("Minecraft resources: %s" % self.assets.version)
 
         scene = context.scene
-        # Set the project frame rate before any second-to-frame conversions
-        # (notably audio source trims and clip timing).
-        scene.render.fps = int(proj.tempo) if proj.tempo else 24
+        # Mine-imator tempo is source time; Blender FPS is output sampling.
+        source_tempo = max(1.0, float(proj.tempo or 24.0))
+        output_fps = max(1, min(1000, int(self.opt.scene_fps or round(source_tempo))))
+        scene.render.fps = output_fps
         scene.render.fps_base = 1.0
+        scene["mi_project_tempo"] = source_tempo
+        scene["mi_output_fps"] = output_fps
+        self.source_tempo = source_tempo
+        self.output_fps = output_fps
+        self.source_frame_start, self.source_frame_end = proj.frame_range()
+        self.scene_frame_start = self.source_frame_start
+        self.frame_scale = float(output_fps) / source_tempo
+        self._output_frame = lambda source_frame: self.scene_frame_start + (float(source_frame) - self.source_frame_start) * self.frame_scale
+        self._source_frame = lambda output_frame: self.source_frame_start + (float(output_frame) - self.scene_frame_start) / self.frame_scale
+        scene["mi_source_frame_start"] = self.source_frame_start
+        scene["mi_source_frame_end"] = self.source_frame_end
         if collection is not None:
             coll = collection   # the Suite creates the (uniquely named) import collection itself
         else:
@@ -2110,8 +2122,7 @@ class Importer:
             return "linear"
         return active.values.get("TRANSITION", "linear")
 
-    @staticmethod
-    def _set_baked_interpolation(owner, timeline=None, bone_timelines=None):
+    def _set_baked_interpolation(self, owner, timeline=None, bone_timelines=None):
         """Keep evaluator-baked samples linear, but preserve instant holds.
 
         Mine-imator easing has already been evaluated at sample time. Reapplying
@@ -2138,7 +2149,7 @@ class Importer:
                 curve_timeline = bone_timelines.get(bone_name)
 
             for point in points:
-                transition = Importer._transition_at(curve_timeline, point.co.x)
+                transition = Importer._transition_at(curve_timeline, self._source_frame(point.co.x))
                 point.interpolation = mi_animation.baked_interpolation(transition)
             curve.update()
 
@@ -2397,7 +2408,7 @@ class Importer:
                 timeline = next(tl for tl, obj in cameras if obj is active)
                 name = timeline.name or active.name
                 marker = scene.timeline_markers.new(
-                    "MI Camera Cut: %s" % name, frame=int(frame)
+                    "MI Camera Cut: %s" % name, frame=int(round(self._output_frame(frame)))
                 )
                 marker.camera = active
                 marker_camera = active
@@ -2433,10 +2444,9 @@ class Importer:
                         curves.extend(list(getattr(channelbag, "fcurves", ())))
         return curves
 
-    @staticmethod
-    def _set_native_interpolation(owner, timeline):
+    def _set_native_interpolation(self, owner, timeline):
         """Apply each authored Mine-imator transition to the matching Blender segment."""
-        source_keys = {int(key.position): key for key in timeline.keyframes}
+        source_keys = {round(self._output_frame(key.position), 4): key for key in timeline.keyframes}
         for curve in Importer._action_fcurves(owner):
             points = list(curve.keyframe_points)
             if curve.data_path in {"hide_viewport", "hide_render", "dof.use_dof", '["mi_dof_fringe"]'}:
@@ -2453,7 +2463,7 @@ class Importer:
                 continue
 
             for index, point in enumerate(points):
-                frame = int(round(point.co.x))
+                frame = round(float(point.co.x), 4)
                 source_key = source_keys.get(frame)
                 if source_key is None:
                     continue
@@ -2516,8 +2526,8 @@ class Importer:
             self.log("No animated object timelines were found.")
             return
 
-        scene.frame_start = start
-        scene.frame_end = end
+        scene.frame_start = int(round(self._output_frame(start)))
+        scene.frame_end = int(round(self._output_frame(end)))
         all_frames = set()
         for timeline, _obj, own_frames, inherited_frames in animated:
             all_frames.update(own_frames)
@@ -2558,9 +2568,10 @@ class Importer:
                 obj.location = location
                 obj.rotation_quaternion = rotation
                 obj.scale = scale
-                obj.keyframe_insert("location", frame=frame)
-                obj.keyframe_insert("rotation_quaternion", frame=frame)
-                obj.keyframe_insert("scale", frame=frame)
+                out_frame = self._output_frame(frame)
+                obj.keyframe_insert("location", frame=out_frame)
+                obj.keyframe_insert("rotation_quaternion", frame=out_frame)
+                obj.keyframe_insert("scale", frame=out_frame)
 
             # A child inherits visibility from its ancestors. Key those discrete
             # channels at ancestor key positions without adding transform samples.
@@ -2570,8 +2581,9 @@ class Importer:
                 visible = (not timeline.hide) and (state.inherit.get("VISIBLE", 1) or 0) > 0
                 obj.hide_viewport = (not visible) or timeline.lq_hiding
                 obj.hide_render = (not visible) or timeline.hq_hiding
-                obj.keyframe_insert("hide_viewport", frame=frame)
-                obj.keyframe_insert("hide_render", frame=frame)
+                out_frame = self._output_frame(frame)
+                obj.keyframe_insert("hide_viewport", frame=out_frame)
+                obj.keyframe_insert("hide_render", frame=out_frame)
                 inserted += 1
 
             self._set_native_interpolation(obj, timeline)
@@ -2582,15 +2594,15 @@ class Importer:
                     camera_data.lens = self._camera_lens_from_fov(
                         camera_data, values.get("CAM_FOV", 45.0)
                     )
-                    camera_data.keyframe_insert(data_path="lens", frame=frame)
+                    camera_data.keyframe_insert(data_path="lens", frame=self._output_frame(frame))
                 for frame in sorted(own_frames):
                     self._apply_camera_dof(
-                        camera_data, frame_states[frame][timeline.id].values, frame=frame
+                        camera_data, frame_states[frame][timeline.id].values, frame=self._output_frame(frame)
                     )
                 self._set_native_interpolation(camera_data, timeline)
 
         self._set_camera_cut_markers(scene)
-        scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
+        scene.frame_set(self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start))
         self.animation_mode = "native"
         self.animation_baked = False
         self.log(
@@ -2604,17 +2616,19 @@ class Importer:
         if end <= start:
             self.log("The project has no animation (only one keyframe).")
             return
-        scene.frame_start = start
-        scene.frame_end = end
+        scene.frame_start = int(round(self._output_frame(start)))
+        scene.frame_end = int(round(self._output_frame(end)))
         # Winding must be sampled densely enough that Euler compatibility can
         # follow each revolution instead of collapsing equivalent orientations.
         step = 1 if (
             getattr(self, "rotation_winding_bake", False)
             or getattr(self, "camera_shake_bake", False)
         ) else self.opt.anim_step
-        frames = list(range(start, end + 1, step))
-        if frames[-1] != end:
-            frames.append(end)
+        output_start = int(round(self._output_frame(start)))
+        output_end = int(round(self._output_frame(end)))
+        frames = list(range(output_start, output_end + 1, max(1, step)))
+        if frames[-1] != output_end:
+            frames.append(output_end)
         last_transform = {}
         last_visibility = {}
         last_bone = {}
@@ -2622,7 +2636,8 @@ class Importer:
         last_camera_dof = {}
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
         for f in frames:
-            states = mi_data.evaluate(proj, f, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
+            source_frame = self._source_frame(f)
+            states = mi_data.evaluate(proj, source_frame, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
             # Blender object/bone TRS channels cannot encode time-varying shear.
             # The initial mesh residual is baked into geometry, so detect when
             # hierarchy evaluation produces a different residual later instead
@@ -2651,7 +2666,7 @@ class Importer:
                 timeline = proj.timelines[tid]
                 if timeline.type == "camera" and bool(state.values.get("CAM_SHAKE", False)):
                     engine_matrix = self._camera_shake_matrix(
-                        f, proj.tempo, state.values
+                        source_frame, proj.tempo, state.values
                     ) @ engine_matrix
                 worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
             poses = {}
@@ -2710,7 +2725,7 @@ class Importer:
                 # Compare against the last *inserted* key, not the previous
                 # evaluated frame. Comparing adjacent samples can suppress every
                 # key in a slow/eased motion when each per-frame delta is tiny.
-                authored_key = f in tl.keyframe_positions()
+                authored_key = any(abs(source_frame - key_frame) < 1e-5 for key_frame in tl.keyframe_positions())
                 changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                     sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                     (sca - prev[2]).length > 1e-6 or f == frames[-1]
@@ -2738,7 +2753,7 @@ class Importer:
                     euler = rot.to_euler('XYZ', prev[1] if prev is not None else None)
                     source_tid = next((tid for tid, spec in rig['bones'].items() if n in (spec[0], spec[1])), None)
                     source_timeline = proj.timelines.get(source_tid) if source_tid else None
-                    authored_key = source_timeline is not None and f in source_timeline.keyframe_positions()
+                    authored_key = source_timeline is not None and any(abs(source_frame - key_frame) < 1e-5 for key_frame in source_timeline.keyframe_positions())
                     changed = prev is None or authored_key or (loc - prev[0]).length > 1e-6 or \
                         sum((euler[i] - prev[1][i]) ** 2 for i in range(3)) > 1e-10 or \
                         (sca - prev[2]).length > 1e-6 or f == frames[-1]
@@ -2782,10 +2797,10 @@ class Importer:
                         bone_timelines[spec[1]] = timeline
             self._set_baked_interpolation(rig["obj"], bone_timelines=bone_timelines)
         self._set_camera_cut_markers(scene)
-        scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
+        scene.frame_set(self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start))
         self.animation_baked = True
         self.animation_mode = 'baked'
-        self.log("Animation baked: frames %d-%d (source-evaluated samples)" % (start, end))
+        self.log("Animation baked: source frames %d-%d mapped to Blender frames %d-%d at %d FPS" % (start, end, scene.frame_start, scene.frame_end, self.output_fps))
 
 
 def as_bool_num(v):
