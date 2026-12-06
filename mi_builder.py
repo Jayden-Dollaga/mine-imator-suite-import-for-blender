@@ -1320,6 +1320,8 @@ class Importer:
         if not targets:
             return
 
+        current_frame = scene.frame_current
+        current_subframe = scene.frame_subframe
         start, end = self.project.frame_range()
         source_samples = {
             float(frame) for frame in range(math.floor(start), math.ceil(end) + 1)
@@ -1415,6 +1417,7 @@ class Importer:
             for tree, _sockets, _diffuse in material_targets:
                 self._set_baked_interpolation(tree, timeline)
 
+        scene.frame_set(current_frame, subframe=current_subframe)
         self.log("Animated PBR materials: %d object timelines, %d private material datablocks" %
                  (len(node_targets), sum(len(items) for items in node_targets.values())))
 
