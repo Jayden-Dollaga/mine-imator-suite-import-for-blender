@@ -710,11 +710,11 @@ def _draw_settings(layout: bpy.types.UILayout, settings: MIBRIDGE_PG_settings, c
 
 
 class MIBRIDGE_PT_panel(Panel):
-    bl_label = "Mine-imator Bridge"
+    bl_label = "Project Settings"
     bl_idname = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Project Settings"
 
     def draw(self, context):
         _draw_settings(self.layout, context.scene.mi_bridge, context)
@@ -740,15 +740,6 @@ class MIBRIDGE_PT_import_options(Panel):
         row.enabled = settings.animation
         row.prop(settings, "anim_step")
 
-        timing = layout.box()
-        source_tempo = scene.get("mi_project_tempo")
-        if source_tempo is None:
-            timing.label(text="Mine-imator Tempo: Import a project to detect", icon="INFO")
-        else:
-            timing.label(text=f"Mine-imator Tempo: {float(source_tempo):g} FPS", icon="TIME")
-        timing.prop(settings, "scene_fps")
-        timing.label(text="0 = use the source tempo; changing FPS preserves duration.")
-
         layout.separator()
         layout.prop(settings, "rig")
         column = layout.column()
@@ -773,7 +764,7 @@ class MIBRIDGE_PT_environment(Panel):
     bl_idname = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
 
     @classmethod
     def poll(cls, context):
@@ -796,7 +787,7 @@ class MIBRIDGE_PT_environment_sunlight(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -812,7 +803,7 @@ class MIBRIDGE_PT_environment_sky(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
 
     def draw(self, context):
         env = context.scene.mi_environment
@@ -842,7 +833,7 @@ class MIBRIDGE_PT_environment_clouds(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -865,7 +856,7 @@ class MIBRIDGE_PT_environment_ground(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
 
     def draw_header(self, context):
         self.layout.prop(context.scene.mi_environment, "ground_show", text="")
@@ -891,7 +882,7 @@ class MIBRIDGE_PT_environment_colors(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -906,7 +897,7 @@ class MIBRIDGE_PT_environment_fog(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -932,7 +923,7 @@ class MIBRIDGE_PT_environment_wind(Panel):
     bl_parent_id = "MIBRIDGE_PT_environment"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Environment"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -947,6 +938,133 @@ class MIBRIDGE_PT_environment_wind(Panel):
         for prop in ("wind_speed", "wind_strength", "wind_direction", "wind_directional_speed", "wind_directional_strength"):
             column.prop(env, prop)
         layout.prop(env, "texture_animation_speed")
+
+
+
+class MIBRIDGE_PT_render_settings(Panel):
+    bl_label = "Render Settings"
+    bl_idname = "MIBRIDGE_PT_render_settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Render Settings"
+
+    def draw(self, context):
+        scene = context.scene
+        render = scene.render
+        layout = self.layout
+        project_tempo = scene.get("mi_project_tempo")
+        box = layout.box()
+        box.label(text="Project timing", icon="TIME")
+        if project_tempo is None:
+            box.label(text="Import a Mine-imator project to read its tempo", icon="INFO")
+        else:
+            box.label(text=f"Mine-imator tempo: {float(project_tempo):g} FPS")
+        box.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
+        box.label(text="0 uses the source tempo; duration is preserved.")
+
+        layout.separator()
+        layout.label(text="Output dimensions", icon="IMAGE")
+        row = layout.row(align=True)
+        row.prop(render, "resolution_x", text="Width")
+        row.prop(render, "resolution_y", text="Height")
+        layout.prop(render, "resolution_percentage", text="Scale")
+        layout.label(text=f"Effective: {round(render.resolution_x * render.resolution_percentage / 100)} × {round(render.resolution_y * render.resolution_percentage / 100)} px")
+        layout.separator()
+        layout.label(text="Blender output", icon="RENDER_STILL")
+        layout.prop(render, "image_settings", text="Format")
+        layout.prop(render, "film_transparent", text="Transparent background")
+        if scene.render.engine == "CYCLES":
+            layout.prop(scene.cycles, "samples", text="Render samples")
+
+
+class MIBRIDGE_PT_library(Panel):
+    bl_label = "Library"
+    bl_idname = "MIBRIDGE_PT_library"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Library"
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+        layout.label(text="Imported project collections", icon="OUTLINER_COLLECTION")
+        collections = [c for c in bpy.data.collections if c.get("mi_bridge_category") or c.name.startswith("MI ")]
+        if not collections:
+            layout.label(text="Import a Mine-imator project to populate the library.", icon="INFO")
+            return
+        for collection in sorted(collections, key=lambda item: item.name.lower()):
+            row = layout.row(align=True)
+            row.label(text=collection.name, icon="OUTLINER_COLLECTION")
+            row.label(text=str(len(collection.all_objects)))
+
+
+class MIBRIDGE_PT_resources(Panel):
+    bl_label = "Resources"
+    bl_idname = "MIBRIDGE_PT_resources"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Resource"
+
+    def draw(self, context):
+        layout = self.layout
+        prefs = context.preferences.addons.get(__package__)
+        if prefs:
+            addon = prefs.preferences
+            layout.label(text="Mine-imator and Minecraft resource locations", icon="FILE_FOLDER")
+            layout.prop(addon, "mineimator_path")
+            layout.prop(addon, "asset_pack_path")
+            layout.prop(addon, "mineways_path")
+        else:
+            layout.label(text="Add-on resource paths are unavailable.", icon="INFO")
+        scene = context.scene
+        version = scene.get("mi_minecraft_resources_version")
+        if version:
+            layout.label(text=f"Imported Minecraft resources: {version}", icon="PACKAGE")
+        else:
+            layout.label(text="Minecraft resource version appears after import.", icon="INFO")
+
+
+class MIBRIDGE_PT_camera(Panel):
+    bl_label = "Camera"
+    bl_idname = "MIBRIDGE_PT_camera"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Camera"
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "CAMERA"
+
+    def draw(self, context):
+        camera = context.active_object.data
+        layout = self.layout
+        layout.label(text=camera.name, icon="CAMERA_DATA")
+        layout.prop(camera, "lens", text="Focal length")
+        layout.prop(camera, "dof.use_dof", text="Depth of field")
+        if camera.dof.use_dof:
+            layout.prop(camera.dof, "focus_distance")
+            layout.prop(camera.dof, "aperture_fstop")
+        layout.separator()
+        layout.label(text="Mine-imator camera effects", icon="SHADERFX")
+        effect_labels = (
+            ("mi_cam_bloom", "Bloom"),
+            ("mi_cam_grain", "Grain"),
+            ("mi_cam_vignette", "Vignette"),
+            ("mi_cam_ca", "Chromatic aberration"),
+            ("mi_cam_distort", "Lens distortion"),
+            ("mi_cam_color_correction", "Color correction"),
+            ("mi_cam_tonemapper", "Tonemapper"),
+            ("mi_cam_lens_dirt", "Lens dirt"),
+        )
+        found = False
+        for key, label in effect_labels:
+            if key in camera:
+                layout.prop(camera, f'["{key}"]', text=label)
+                found = True
+        if not found:
+            layout.label(text="Select a camera imported from a Mine-imator project.", icon="INFO")
+        layout.label(text="Effect controls are stored per camera; compositor parity is approximate.", icon="INFO")
 
 
 def _menu_import(self, _context):
