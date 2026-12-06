@@ -708,6 +708,7 @@ class MIBRIDGE_PT_import_options(Panel):
 
     def draw(self, context):
         settings = context.scene.mi_bridge
+        scene = context.scene
         layout = self.layout
         layout.prop(settings, "mi_version")
         layout.prop(settings, "frame")
@@ -715,7 +716,16 @@ class MIBRIDGE_PT_import_options(Panel):
         row = layout.row()
         row.enabled = settings.animation
         row.prop(settings, "anim_step")
-        layout.prop(settings, "scene_fps")
+
+        timing = layout.box()
+        source_tempo = scene.get("mi_project_tempo")
+        if source_tempo is None:
+            timing.label(text="Mine-imator Tempo: Import a project to detect", icon="INFO")
+        else:
+            timing.label(text=f"Mine-imator Tempo: {float(source_tempo):g} FPS", icon="TIME")
+        timing.prop(settings, "scene_fps")
+        timing.label(text="0 = use the source tempo; changing FPS preserves duration.")
+
         layout.separator()
         layout.prop(settings, "rig")
         column = layout.column()
