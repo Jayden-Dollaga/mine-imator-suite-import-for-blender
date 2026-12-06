@@ -672,10 +672,7 @@ class SuiteExtras:
         data.lens = mi_builder.Importer._camera_lens_from_fov(
             data, values.get("CAM_FOV", 45.0)
         )
-        if values.get("CAM_DOF"):
-            data.dof.use_dof = True
-            if values.get("CAM_DOF_DEPTH") is not None:
-                data.dof.focus_distance = max(0.01, float(values["CAM_DOF_DEPTH"]) / core.MI_UNITS_PER_BLOCK)
+        mi_builder.Importer._apply_camera_dof(data, values)
         return data
 
     def _descendants(self, tl: Any) -> list[Any]:

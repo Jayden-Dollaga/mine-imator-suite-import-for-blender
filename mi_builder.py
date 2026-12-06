@@ -10,6 +10,7 @@ from mathutils import Matrix, Vector
 
 from . import gm_math as gm
 from . import mi_data
+from . import core
 from . import mi_animation
 from . import mi_assets
 from . import mi_geometry as geo
@@ -2121,7 +2122,7 @@ class Importer:
         curves = Importer._action_fcurves(owner)
         for curve in curves:
             points = list(curve.keyframe_points)
-            if curve.data_path in {"hide_viewport", "hide_render"}:
+            if curve.data_path in {"hide_viewport", "hide_render", "dof.use_dof", '["mi_dof_fringe"]'}:
                 for point in points:
                     point.interpolation = "CONSTANT"
                 curve.update()
@@ -2221,6 +2222,34 @@ class Importer:
                     )
                     return False
         return True
+
+    @staticmethod
+    def _apply_camera_dof(camera_data, values, frame=None):
+        """Apply Mine-imator DOF focus and preserve its shader controls as editable properties."""
+        dof = camera_data.dof
+        dof.use_dof = bool(values.get("CAM_DOF", False))
+        depth = max(0.01, float(values.get("CAM_DOF_DEPTH", 0.0) or 0.0) / core.MI_UNITS_PER_BLOCK)
+        dof.focus_distance = depth
+
+        # Blender's DOF model differs from Mine-imator's CoC shader. Keep source controls
+        # on the camera so they remain inspectable and available to future compositor work.
+        source_values = {
+            "mi_dof_range": float(values.get("CAM_DOF_RANGE", 200.0) or 0.0) / core.MI_UNITS_PER_BLOCK,
+            "mi_dof_fade_size": float(values.get("CAM_DOF_FADE_SIZE", 100.0) or 0.0) / core.MI_UNITS_PER_BLOCK,
+            "mi_dof_blur_size": float(values.get("CAM_DOF_BLUR_SIZE", 0.01) or 0.0),
+            "mi_dof_blur_ratio": float(values.get("CAM_DOF_BLUR_RATIO", 0.0) or 0.0),
+            "mi_dof_bias": float(values.get("CAM_DOF_BIAS", 0.0) or 0.0),
+            "mi_dof_threshold": float(values.get("CAM_DOF_THRESHOLD", 0.0) or 0.0),
+            "mi_dof_gain": float(values.get("CAM_DOF_GAIN", 0.0) or 0.0),
+            "mi_dof_fringe": bool(values.get("CAM_DOF_FRINGE", False)),
+        }
+        for key, value in source_values.items():
+            camera_data[key] = value
+            if frame is not None:
+                camera_data.keyframe_insert(data_path='["%s"]' % key, frame=frame)
+        if frame is not None:
+            camera_data.keyframe_insert(data_path="dof.use_dof", frame=frame)
+            camera_data.keyframe_insert(data_path="dof.focus_distance", frame=frame)
 
     @staticmethod
     def _camera_lens_from_fov(camera_data, fov):
@@ -2332,7 +2361,13 @@ class Importer:
                     point.interpolation = "CONSTANT"
                 curve.update()
                 continue
-            if curve.data_path not in {"location", "rotation_quaternion", "scale", "lens"}:
+            if curve.data_path not in {
+                "location", "rotation_quaternion", "scale", "lens", "dof.focus_distance",
+                '["mi_dof_range"]', '["mi_dof_fade_size"]', '["mi_dof_blur_size"]',
+                '["mi_dof_blur_ratio"]', '["mi_dof_bias"]', '["mi_dof_threshold"]',
+                '["mi_dof_gain"]',
+            }:
+                continue
                 continue
 
             for index, point in enumerate(points):
@@ -2466,6 +2501,10 @@ class Importer:
                         camera_data, values.get("CAM_FOV", 45.0)
                     )
                     camera_data.keyframe_insert(data_path="lens", frame=frame)
+                for frame in sorted(own_frames):
+                    self._apply_camera_dof(
+                        camera_data, frame_states[frame][timeline.id].values, frame=frame
+                    )
                 self._set_native_interpolation(camera_data, timeline)
 
         self._set_camera_cut_markers(scene)
@@ -2495,6 +2534,7 @@ class Importer:
         last_visibility = {}
         last_bone = {}
         last_camera_lens = {}
+        last_camera_dof = {}
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
         for f in frames:
             states = mi_data.evaluate(proj, f, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
@@ -2555,6 +2595,22 @@ class Importer:
                         camera_data.lens = lens
                         camera_data.keyframe_insert(data_path="lens", frame=f)
                         last_camera_lens[tid] = lens
+                    dof_values = states[tid].values
+                    dof_signature = (
+                        bool(dof_values.get("CAM_DOF", False)),
+                        float(dof_values.get("CAM_DOF_DEPTH", 0.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_RANGE", 200.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_FADE_SIZE", 100.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_BLUR_SIZE", 0.01) or 0.0),
+                        float(dof_values.get("CAM_DOF_BLUR_RATIO", 0.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_BIAS", 0.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_THRESHOLD", 0.0) or 0.0),
+                        float(dof_values.get("CAM_DOF_GAIN", 0.0) or 0.0),
+                        bool(dof_values.get("CAM_DOF_FRINGE", False)),
+                    )
+                    if last_camera_dof.get(tid) != dof_signature or f == frames[-1]:
+                        self._apply_camera_dof(camera_data, dof_values, frame=f)
+                        last_camera_dof[tid] = dof_signature
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
                 hide_viewport = (not vis) or tl.lq_hiding
                 hide_render = (not vis) or tl.hq_hiding
