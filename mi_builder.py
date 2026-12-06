@@ -2409,12 +2409,17 @@ class Importer:
         F = Matrix.Diagonal((1.0, -1.0, 1.0, 1.0))
         poses = {}
         for tid, (bone, bend, raxis, Tp, part) in rig['bones'].items():
-            D, _r = decompose(A_inv @ self.conv.matrix(states[tid].matrix_render))
-            poses[bone] = D @ raxis
+            # Keep the complete evaluator matrix here.  rig_bases() deliberately
+            # solves the resulting parent-space transform against Blender's TRS-only
+            # bone basis; decomposing this matrix first discards its shear residual
+            # before that solver can account for it, which causes animated child
+            # bones to drift relative to Mine-imator under non-uniform parent scale.
+            M = A_inv @ self.conv.matrix(states[tid].matrix_render)
+            poses[bone] = M @ raxis
             if bend:
                 bv = part._limit_bend(mi_data._vec_bend(states[tid].inherit))
                 Rb = F @ gm_to_matrix(gm.build(0, 0, 0, bv[0], bv[1], bv[2], 1, 1, 1)) @ F
-                poses[bend] = D @ Tp @ Rb @ raxis
+                poses[bend] = M @ Tp @ Rb @ raxis
         return poses
 
     def rig_bases(self, rig, poses):
