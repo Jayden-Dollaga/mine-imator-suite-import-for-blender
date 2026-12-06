@@ -302,6 +302,8 @@ class MaterialLib:
             tex.interpolation = 'Closest'
             tex.extension = 'REPEAT' if key.repeat else 'EXTEND'
             tex.location = (x, 0)
+            tex['mi_texture_role'] = 'base'
+            tex['mi_texture_ref_path'] = str(key.tex[1]) if key.tex else ''
             color_out = tex.outputs['Color']
             alpha_out = tex.outputs['Alpha']
             x += 250
@@ -391,6 +393,8 @@ class MaterialLib:
             material_node.interpolation = 'Closest'
             material_node.extension = 'REPEAT' if key.repeat else 'EXTEND'
             material_node.location = (-900, -850)
+            material_node['mi_texture_role'] = 'material'
+            material_node['mi_texture_ref_path'] = str(key.material_tex[1]) if key.material_tex else ''
             separate = nodes.new('ShaderNodeSeparateColor')
             separate.mode = 'RGB'
             separate.location = (-650, -850)
@@ -480,6 +484,8 @@ class MaterialLib:
             normal_tex.interpolation = 'Closest'
             normal_tex.extension = 'REPEAT' if key.repeat else 'EXTEND'
             normal_tex.location = (-900, -500)
+            normal_tex['mi_texture_role'] = 'normal'
+            normal_tex['mi_texture_ref_path'] = str(key.normal_tex[1]) if key.normal_tex else ''
             normal_map = nodes.new('ShaderNodeNormalMap')
             normal_map.location = (-650, -500)
             links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
@@ -1280,7 +1286,10 @@ class Importer:
 
     def _prepare_animated_materials(self):
         """Give animated timelines private material datablocks to prevent cross-object keying."""
-        animated_properties = ('RGB_MUL', 'ALPHA', 'ROUGHNESS', 'METALLIC', 'SUBSURFACE', 'EMISSIVE')
+        animated_properties = (
+            'RGB_MUL', 'ALPHA', 'ROUGHNESS', 'METALLIC', 'SUBSURFACE', 'EMISSIVE',
+            'TEXTURE_OBJ', 'TEXTURE_MATERIAL_OBJ', 'TEXTURE_NORMAL_OBJ',
+        )
         self.material_animation_targets = {}
         for tid, obj in self.objects.items():
             timeline = self.project.timelines.get(tid)
@@ -1874,6 +1883,7 @@ class Importer:
                     self.log("Using evaluator bake for rig, IK, or unsupported hierarchy features")
                 self.bake_animation(scene)
             self._animate_materials(scene)
+            self._animate_texture_maps(scene)
 
         if opt.pack_textures:
             for img in self.textures.images.values():
