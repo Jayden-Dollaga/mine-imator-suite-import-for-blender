@@ -470,11 +470,11 @@ def _write_error_report(path: str, exc: BaseException) -> bpy.types.Text:
     text = bpy.data.texts.new(name)
     details = traceback.format_exc()
     text.write(
-        "Mine-imator Bridge - IMPORT ERROR\\n"
-        f"Bridge version: {core.ADDON_VERSION}\\n"
-        f"Source: {path}\\n"
-        f"Error: {type(exc).__name__}: {exc}\\n\\n"
-        "Full traceback:\\n"
+        "Mine-imator Bridge - IMPORT ERROR\n"
+        f"Bridge version: {core.ADDON_VERSION}\n"
+        f"Source: {path}\n"
+        f"Error: {type(exc).__name__}: {exc}\n\n"
+        "Full traceback:\n"
         f"{details if details.strip() else type(exc).__name__ + ': ' + str(exc)}"
     )
     print("[Mine-imator Bridge] Import failed. Full traceback saved to Blender Text Editor: " + name)
