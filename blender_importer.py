@@ -675,18 +675,36 @@ class SuiteExtras:
             data, values.get("CAM_FOV", 45.0)
         )
         mi_builder.Importer._apply_camera_dof(data, values)
-        # Preserve Mine-imator's post-process toggles on each camera. Blender's compositor
-        # is scene-level, so these are also used to build the current scene pipeline.
-        for key in (
-            "CAM_BLOOM", "CAM_GRAIN", "CAM_VIGNETTE", "CAM_CA",
-            "CAM_DISTORT", "CAM_COLOR_CORRECTION", "CAM_TONEMAPPER",
+        # Keep the complete Mine-imator camera state on the Blender camera datablock.
+        # These values are deliberately retained even where Blender has no exact
+        # equivalent yet, so the UI and later compositor passes never lose source data.
+        camera_value_names = (
+            "CAM_BLADE_AMOUNT", "CAM_BLADE_ANGLE", "CAM_LIGHT_MANAGEMENT",
+            "CAM_TONEMAPPER", "CAM_EXPOSURE", "CAM_GAMMA",
+            "CAM_DOF", "CAM_DOF_DEPTH", "CAM_DOF_RANGE", "CAM_DOF_FADE_SIZE",
+            "CAM_DOF_BLUR_SIZE", "CAM_DOF_BLUR_RATIO", "CAM_DOF_BIAS",
+            "CAM_DOF_THRESHOLD", "CAM_DOF_GAIN", "CAM_DOF_FRINGE",
+            "CAM_DOF_FRINGE_ANGLE_RED", "CAM_DOF_FRINGE_ANGLE_GREEN",
+            "CAM_DOF_FRINGE_ANGLE_BLUE", "CAM_DOF_FRINGE_RED",
+            "CAM_DOF_FRINGE_GREEN", "CAM_DOF_FRINGE_BLUE",
+            "CAM_BLOOM", "CAM_BLOOM_THRESHOLD", "CAM_BLOOM_INTENSITY",
+            "CAM_BLOOM_RADIUS", "CAM_BLOOM_RATIO", "CAM_BLOOM_BLEND",
             "CAM_LENS_DIRT", "CAM_LENS_DIRT_BLOOM", "CAM_LENS_DIRT_GLOW",
-            "CAM_BLOOM_RADIUS", "CAM_BLOOM_INTENSITY", "CAM_BLOOM_RATIO",
-            "CAM_BLOOM_BLEND", "CAM_CA_DISTORT_CHANNELS", "CAM_DISTORT_REPEAT",
-        ):
+            "CAM_LENS_DIRT_RADIUS", "CAM_LENS_DIRT_INTENSITY", "CAM_LENS_DIRT_POWER",
+            "CAM_COLOR_CORRECTION", "CAM_CONTRAST", "CAM_BRIGHTNESS",
+            "CAM_SATURATION", "CAM_VIBRANCE", "CAM_COLOR_BURN",
+            "CAM_GRAIN", "CAM_GRAIN_STRENGTH", "CAM_GRAIN_SATURATION",
+            "CAM_GRAIN_SIZE", "CAM_VIGNETTE", "CAM_VIGNETTE_RADIUS",
+            "CAM_VIGNETTE_SOFTNESS", "CAM_VIGNETTE_STRENGTH", "CAM_VIGNETTE_COLOR",
+            "CAM_CA", "CAM_CA_BLUR_AMOUNT", "CAM_CA_DISTORT_CHANNELS",
+            "CAM_CA_RED_OFFSET", "CAM_CA_GREEN_OFFSET", "CAM_CA_BLUE_OFFSET",
+            "CAM_DISTORT", "CAM_DISTORT_REPEAT", "CAM_DISTORT_ZOOM_AMOUNT",
+            "CAM_DISTORT_AMOUNT", "CAM_WIDTH", "CAM_HEIGHT",
+        )
+        for key in camera_value_names:
             value = values.get(key)
             if value is not None:
-                data["mi_" + key.lower()] = value
+                data["mi_cam_" + key.lower()] = value
         return data
 
     def _descendants(self, tl: Any) -> list[Any]:
