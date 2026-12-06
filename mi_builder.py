@@ -1263,6 +1263,8 @@ class Importer:
         scene["mi_project_tempo"] = source_tempo
         scene["mi_project_file_tempo"] = file_tempo
         scene["mi_output_fps"] = output_fps
+        if hasattr(scene, "mi_bridge"):
+            scene.mi_bridge.scene_fps = output_fps
         self.source_tempo = source_tempo
         self.output_fps = output_fps
         self.source_frame_start, self.source_frame_end = proj.frame_range()
