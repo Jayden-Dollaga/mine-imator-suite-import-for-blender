@@ -2356,7 +2356,7 @@ class Importer:
         source_keys = {int(key.position): key for key in timeline.keyframes}
         for curve in Importer._action_fcurves(owner):
             points = list(curve.keyframe_points)
-            if curve.data_path in {"hide_viewport", "hide_render"}:
+            if curve.data_path in {"hide_viewport", "hide_render", "dof.use_dof", '["mi_dof_fringe"]'}:
                 for point in points:
                     point.interpolation = "CONSTANT"
                 curve.update()
@@ -2367,7 +2367,6 @@ class Importer:
                 '["mi_dof_blur_ratio"]', '["mi_dof_bias"]', '["mi_dof_threshold"]',
                 '["mi_dof_gain"]',
             }:
-                continue
                 continue
 
             for index, point in enumerate(points):

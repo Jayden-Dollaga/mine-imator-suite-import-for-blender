@@ -606,7 +606,7 @@ class SuiteExtras:
     def finish(self, imp: mi_builder.Importer, tl: Any, st: Any, obj: bpy.types.Object) -> None:
         report = self.owner.report
         if tl.type == "camera":
-            # Active render camera is selected later from animated visibility markers.
+            self.owner.context.scene.camera = obj
             report.created["camera"] += 1
         elif tl.type in self.LIGHTS:
             report.created["light"] += 1
@@ -666,13 +666,15 @@ class SuiteExtras:
     def _camera_data(self, st: Any, name: str) -> bpy.types.Camera:
         values = st.values
         data = bpy.data.cameras.new(name or "Mine-imator Camera")
-        # Mine-imator stores a vertical FOV; Blender's generic angle setter is horizontal
-        # under the default sensor fit. The animation importer keys this same lens property.
+        fov = math.radians(float(values.get("CAM_FOV", 45.0) or 45.0))
+        # Mine-imator stores a vertical FOV; Blender's generic `angle` setter is horizontal under the
+        # default sensor fit.
         data.sensor_fit = "VERTICAL"
-        data.lens = mi_builder.Importer._camera_lens_from_fov(
-            data, values.get("CAM_FOV", 45.0)
-        )
-        mi_builder.Importer._apply_camera_dof(data, values)
+        data.lens = data.sensor_height / (2.0 * math.tan(max(0.001, min(fov, math.radians(170.0))) / 2.0))
+        if values.get("CAM_DOF"):
+            data.dof.use_dof = True
+            if values.get("CAM_DOF_DEPTH") is not None:
+                data.dof.focus_distance = max(0.01, float(values["CAM_DOF_DEPTH"]) / core.MI_UNITS_PER_BLOCK)
         return data
 
     def _descendants(self, tl: Any) -> list[Any]:
