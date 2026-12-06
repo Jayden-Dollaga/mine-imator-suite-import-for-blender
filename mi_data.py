@@ -607,8 +607,16 @@ class Project:
         if ext in ('.mproj', '.mani'):
             raise ValueError("Binary projects from before Mine-imator 1.1 (.mproj/.mani) are not supported. "
                              "Open and save it with Mine-imator 1.1 or newer to convert it to .miproject.")
-        with open(path, 'r', encoding='utf-8-sig') as f:
-            root = json.load(f)
+        try:
+            with open(path, 'r', encoding='utf-8-sig') as f:
+                # Mine-imator projects can contain literal control characters in
+                # text fields; its own loader accepts these, while strict JSON does not.
+                root = json.load(f, strict=False)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                "Invalid Mine-imator JSON in %s at line %d, column %d: %s"
+                % (path, exc.lineno, exc.colno, exc.msg)
+            ) from exc
         if ext == '.mimodel':
             root = _mimodel_as_project(path, root)
         elif ext == '.miobject' and not root.get('created_in'):
