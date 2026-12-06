@@ -17,7 +17,7 @@ INTERPOLATION_FIELDS = {
 @dataclass(frozen=True)
 class SourceKey:
     """One authored Mine-imator keyframe value and its outgoing interpolation."""
-    frame: int
+    frame: float
     value: Any
     transition: str
     ease_in_x: float = 1.0
@@ -66,7 +66,7 @@ def extract_source_tracks(project):
             for keyframe in keyframes:
                 values = keyframe.values
                 keys.append(SourceKey(
-                    frame=int(keyframe.position),
+                    frame=float(keyframe.position),
                     value=values.get(property_name),
                     transition=str(values.get("TRANSITION", "linear") or "linear").lower(),
                     ease_in_x=_number(values, "EASE_IN_X", 1.0),
