@@ -6,7 +6,7 @@ import tempfile
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 from . import gm_math as gm
 from . import mi_data
@@ -15,6 +15,10 @@ from . import mi_animation
 from . import mi_assets
 from . import mi_geometry as geo
 from .mi_geometry import MatKey
+
+_MI_SIMPLEX_PERM = (
+    151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225, 140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148, 247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32, 57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175, 74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122, 60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54, 65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169, 200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64, 52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212, 207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213, 119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9, 129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104, 218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241, 81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157, 184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93, 222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180
+)
 
 IMAGE_RES_TYPES = ('skin', 'downloadedskin', 'downloaded_skin', 'texture', 'itemsheet', 'item_sheet',
                    'blocksheet', 'block_sheet', 'legacyblocksheet', 'particlesheet')
@@ -2140,6 +2144,14 @@ class Importer:
 
     def _can_import_native_animation(self):
         """Check whether Blender parenting and rotation channels can represent the scene."""
+        self.camera_shake_bake = any(
+            timeline.type == "camera"
+            and any(bool(key.values.get("CAM_SHAKE", False)) for key in timeline.keyframes)
+            for timeline in self.project.order
+        )
+        if self.camera_shake_bake:
+            self.log("Using evaluator bake: Mine-imator camera shake is evaluated per frame")
+            return False
         # Quaternion/native sparse curves encode orientation but discard winding:
         # 0, 360 and 720 degrees can be the same orientation. Route such tracks
         # through the frame-by-frame evaluator bake, where Euler continuity can
@@ -2222,6 +2234,77 @@ class Importer:
                     )
                     return False
         return True
+
+    @staticmethod
+    def _simplex_noise_1d(x):
+        """Mine-imator's bundled SimplexNoise1234 1D noise."""
+        i0 = math.floor(x)
+        i1 = i0 + 1
+        x0 = x - i0
+        x1 = x0 - 1.0
+
+        def contribution(index, offset):
+            h = _MI_SIMPLEX_PERM[index & 0xff] & 15
+            gradient = 1.0 + (h & 7)
+            if h & 8:
+                gradient = -gradient
+            attenuation = 1.0 - offset * offset
+            return attenuation ** 4 * gradient * offset
+
+        return 0.25 * (contribution(i0, x0) + contribution(i1, x1))
+
+    @staticmethod
+    def _simplex_noise_2d(x, y):
+        """Mine-imator's bundled SimplexNoise1234 2D noise."""
+        f2 = 0.366025403
+        g2 = 0.211324865
+        skew = (x + y) * f2
+        i = math.floor(x + skew)
+        j = math.floor(y + skew)
+        unskew = (i + j) * g2
+        x0 = x - (i - unskew)
+        y0 = y - (j - unskew)
+        i1, j1 = (1, 0) if x0 > y0 else (0, 1)
+        x1 = x0 - i1 + g2
+        y1 = y0 - j1 + g2
+        x2 = x0 - 1.0 + 2.0 * g2
+        y2 = y0 - 1.0 + 2.0 * g2
+        ii = i & 0xff
+        jj = j & 0xff
+
+        def contribution(hash_value, dx, dy):
+            attenuation = 0.5 - dx * dx - dy * dy
+            if attenuation < 0.0:
+                return 0.0
+            h = hash_value & 7
+            u = dx if h < 4 else dy
+            v = dy if h < 4 else dx
+            gradient = (-u if h & 1 else u) + (-2.0 * v if h & 2 else 2.0 * v)
+            return attenuation ** 4 * gradient
+
+        p = _MI_SIMPLEX_PERM
+        n0 = contribution(p[ii + p[jj]], x0, y0)
+        n1 = contribution(p[ii + i1 + p[jj + j1]], x1, y1)
+        n2 = contribution(p[ii + 1 + p[jj + 1]], x2, y2)
+        return 40.0 * (n0 + n1 + n2)
+
+    @classmethod
+    def _camera_shake_matrix(cls, frame, tempo, values):
+        """Recreate Mine-imator's deterministic per-axis simplex camera shake."""
+        time = float(frame) / max(1.0, float(tempo or 24.0))
+        shake = Vector((
+            cls._simplex_noise_1d(time * float(values.get("CAM_SHAKE_SPEED_X", 1.0) or 0.0))
+            * float(values.get("CAM_SHAKE_STRENGTH_X", 1.0) or 0.0),
+            cls._simplex_noise_2d(
+                time * float(values.get("CAM_SHAKE_SPEED_Y", 1.0) or 0.0), 1000.0
+            ) * float(values.get("CAM_SHAKE_STRENGTH_Y", 1.0) or 0.0),
+            cls._simplex_noise_2d(
+                time * float(values.get("CAM_SHAKE_SPEED_Z", 1.0) or 0.0), 2000.0
+            ) * float(values.get("CAM_SHAKE_STRENGTH_Z", 1.0) or 0.0),
+        ))
+        if bool(values.get("CAM_SHAKE_MODE", False)):
+            return Matrix.Translation(shake)
+        return Euler(tuple(math.radians(component) for component in shake), "XYZ").to_matrix().to_4x4()
 
     @staticmethod
     def _apply_camera_dof(camera_data, values, frame=None):
@@ -2525,7 +2608,10 @@ class Importer:
         scene.frame_end = end
         # Winding must be sampled densely enough that Euler compatibility can
         # follow each revolution instead of collapsing equivalent orientations.
-        step = 1 if getattr(self, "rotation_winding_bake", False) else self.opt.anim_step
+        step = 1 if (
+            getattr(self, "rotation_winding_bake", False)
+            or getattr(self, "camera_shake_bake", False)
+        ) else self.opt.anim_step
         frames = list(range(start, end + 1, step))
         if frames[-1] != end:
             frames.append(end)
@@ -2560,7 +2646,14 @@ class Importer:
                     )
             worlds = {}
             for tid in movable:
-                worlds[tid], _r = decompose(self.conv.matrix(states[tid].matrix_render))
+                state = states[tid]
+                engine_matrix = Matrix(state.matrix_render)
+                timeline = proj.timelines[tid]
+                if timeline.type == "camera" and bool(state.values.get("CAM_SHAKE", False)):
+                    engine_matrix = self._camera_shake_matrix(
+                        f, proj.tempo, state.values
+                    ) @ engine_matrix
+                worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
             poses = {}
             for root_id, rig in self.rigs.items():
                 rp = self.rig_poses(root_id, states, worlds[root_id])
