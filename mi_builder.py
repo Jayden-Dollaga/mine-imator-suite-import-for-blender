@@ -2324,23 +2324,36 @@ class Importer:
 
     @staticmethod
     def _apply_camera_dof(camera_data, values, frame=None):
-        """Apply Mine-imator DOF focus and preserve its shader controls as editable properties."""
+        """Transfer MI focus/aperture values without introducing Blender's default heavy blur."""
         dof = camera_data.dof
         dof.use_dof = bool(values.get("CAM_DOF", False))
         depth = max(0.01, float(values.get("CAM_DOF_DEPTH", 0.0) or 0.0) / core.MI_UNITS_PER_BLOCK)
         dof.focus_distance = depth
 
+        # Mine-imator's CAM_DOF_BLUR_SIZE is a normalized shader control, not an f-stop.
+        # Blender's default f/2.8 can produce dramatically stronger blur than MI's default
+        # 0.01. Use a conservative inverse mapping: 0.01 -> f/100, 0.1 -> f/10.
+        # This is a compatibility approximation; source controls remain stored verbatim.
+        blur_size = max(0.0, float(values.get("CAM_DOF_BLUR_SIZE", 0.01) or 0.0))
+        dof.aperture_fstop = max(1.0, min(128.0, 1.0 / max(blur_size, 1.0 / 128.0)))
+        blade_amount = int(max(0, min(16, values.get("CAM_BLADE_AMOUNT", 0) or 0)))
+        if blade_amount >= 3:
+            dof.aperture_blades = blade_amount
+        dof.aperture_rotation = math.radians(float(values.get("CAM_BLADE_ANGLE", 0.0) or 0.0))
+
         # Blender's DOF model differs from Mine-imator's CoC shader. Keep source controls
         # on the camera so they remain inspectable and available to future compositor work.
         source_values = {
+            "mi_dof_depth": depth,
             "mi_dof_range": float(values.get("CAM_DOF_RANGE", 200.0) or 0.0) / core.MI_UNITS_PER_BLOCK,
             "mi_dof_fade_size": float(values.get("CAM_DOF_FADE_SIZE", 100.0) or 0.0) / core.MI_UNITS_PER_BLOCK,
-            "mi_dof_blur_size": float(values.get("CAM_DOF_BLUR_SIZE", 0.01) or 0.0),
+            "mi_dof_blur_size": blur_size,
             "mi_dof_blur_ratio": float(values.get("CAM_DOF_BLUR_RATIO", 0.0) or 0.0),
             "mi_dof_bias": float(values.get("CAM_DOF_BIAS", 0.0) or 0.0),
             "mi_dof_threshold": float(values.get("CAM_DOF_THRESHOLD", 0.0) or 0.0),
             "mi_dof_gain": float(values.get("CAM_DOF_GAIN", 0.0) or 0.0),
             "mi_dof_fringe": bool(values.get("CAM_DOF_FRINGE", False)),
+            "mi_dof_aperture_fstop": float(dof.aperture_fstop),
         }
         for key, value in source_values.items():
             camera_data[key] = value
@@ -2349,6 +2362,8 @@ class Importer:
         if frame is not None:
             camera_data.keyframe_insert(data_path="dof.use_dof", frame=frame)
             camera_data.keyframe_insert(data_path="dof.focus_distance", frame=frame)
+            camera_data.keyframe_insert(data_path="dof.aperture_fstop", frame=frame)
+            camera_data.keyframe_insert(data_path="dof.aperture_rotation", frame=frame)
 
     @staticmethod
     def _store_camera_source_values(camera_data, values, frame=None, force=False):
