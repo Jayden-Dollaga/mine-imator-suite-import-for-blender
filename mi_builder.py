@@ -2772,24 +2772,40 @@ class Importer:
 
             for point in points:
                 source_frame = self._source_frame(point.co.x)
-                source_key = mi_animation.keyframe_at(
-                    curve_timeline, source_frame, tolerance=1e-5
-                )
+
+                # A transition is active over the whole segment after its
+                # authored key, not only at the key's exact frame. Resolve the
+                # outgoing transition on every animated timeline in this
+                # transform's parent chain. A parent can contribute an instant
+                # hold while a child is also moving; only use CONSTANT when
+                # every active transform track is instant, otherwise retain
+                # the evaluator-baked linear samples so the child's motion is
+                # not frozen by its parent's transition.
+                active_transitions = []
                 transition_timeline = curve_timeline
-                # A baked child transform can be driven by an animated parent.
-                # If this sample is not the child's own authored key, check its
-                # ancestors so their instant boundaries are not lost.
-                while source_key is None and transition_timeline is not None and transition_timeline.parent:
-                    transition_timeline = self.project.timelines.get(transition_timeline.parent)
-                    source_key = mi_animation.keyframe_at(
-                        transition_timeline, source_frame, tolerance=1e-5
-                    ) if transition_timeline is not None else None
-                transition = (
-                    source_key.values.get("TRANSITION", "linear")
-                    if source_key is not None else "linear"
+                visited = set()
+                while transition_timeline is not None and transition_timeline.id not in visited:
+                    visited.add(transition_timeline.id)
+                    keyframes = getattr(transition_timeline, "keyframes", ())
+                    if keyframes and float(source_frame) >= min(
+                        float(key.position) for key in keyframes
+                    ):
+                        active_transitions.append(mi_animation._normalize_transition(
+                            mi_animation.outgoing_transition_at(
+                                transition_timeline, source_frame, tolerance=1e-5
+                            )
+                        ))
+                    parent_id = getattr(transition_timeline, "parent", None)
+                    transition_timeline = (
+                        self.project.timelines.get(parent_id) if parent_id else None
+                    )
+
+                all_instant = bool(active_transitions) and all(
+                    transition == "instant" for transition in active_transitions
                 )
                 point.interpolation = mi_animation.baked_interpolation(
-                    transition, authored_key=source_key is not None
+                    "instant" if all_instant else "linear",
+                    authored_key=all_instant,
                 )
             curve.update()
 
