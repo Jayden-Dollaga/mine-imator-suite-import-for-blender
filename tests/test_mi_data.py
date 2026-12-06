@@ -18,6 +18,11 @@ mi_data = importlib.import_module(PACKAGE + ".mi_data")
 
 
 class TransitionNormalizationTests(unittest.TestCase):
+
+    def test_standalone_model_wrapper_rejects_non_object_root(self):
+        with self.assertRaisesRegex(ValueError, "root must be a JSON object"):
+            mi_data._mimodel_as_project("broken.mimodel", [])
+
     def test_ui_labels_and_legacy_spellings_normalize(self):
         cases = {
             "Ease In Quad": "easeinquad",
