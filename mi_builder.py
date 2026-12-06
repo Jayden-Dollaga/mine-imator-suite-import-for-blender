@@ -1460,6 +1460,7 @@ class Importer:
         }
         resolved_refs = {}
         animated_count = 0
+        texture_factor_paths = set()
         current_frame = scene.frame_current
         current_subframe = scene.frame_subframe
 
@@ -1579,8 +1580,10 @@ class Importer:
                             output_frame = self._output_frame(source_frame)
                             for candidate_index, factor in factors:
                                 factor.default_value = 1.0 if selected_index == candidate_index else 0.0
+                                factor_path = factor.path_from_id('default_value')
+                                texture_factor_paths.add(factor_path)
                                 tree.keyframe_insert(
-                                    data_path=factor.path_from_id('default_value'),
+                                    data_path=factor_path,
                                     frame=output_frame,
                                 )
 
@@ -1592,7 +1595,7 @@ class Importer:
                     animated_count += 1
 
                 for curve in Importer._action_fcurves(tree):
-                    if 'nodes[' in curve.data_path and 'Factor_Float' in curve.data_path:
+                    if curve.data_path in texture_factor_paths:
                         for point in curve.keyframe_points:
                             point.interpolation = 'CONSTANT'
                         curve.update()
