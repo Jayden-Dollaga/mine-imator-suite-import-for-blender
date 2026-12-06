@@ -2680,18 +2680,8 @@ class Importer:
 
     @staticmethod
     def _transition_at(timeline, frame):
-        """Return the outgoing Mine-imator transition active at a baked key."""
-        if timeline is None:
-            return "linear"
-        active = None
-        for key in timeline.keyframes:
-            if key.position <= frame:
-                active = key
-            else:
-                break
-        if active is None:
-            return "linear"
-        return active.values.get("TRANSITION", "linear")
+        """Return the outgoing transition, snapping near-authored frames safely."""
+        return mi_animation.outgoing_transition_at(timeline, frame, tolerance=1e-5)
 
     def _set_baked_interpolation(self, owner, timeline=None, bone_timelines=None):
         """Keep evaluator-baked samples linear, but preserve instant holds.
@@ -3081,9 +3071,11 @@ class Importer:
 
     def _set_native_interpolation(self, owner, timeline):
         """Apply each authored Mine-imator transition to the matching Blender segment."""
-        source_keys = {round(self._output_frame(key.position), 4): key for key in timeline.keyframes}
         for curve in Importer._action_fcurves(owner):
-            points = list(curve.keyframe_points)
+            # Blender may defer F-curve point ordering until update(). Bezier
+            # handle pairing and transition assignment must use chronological order.
+            curve.update()
+            points = sorted(curve.keyframe_points, key=lambda point: float(point.co.x))
             if curve.data_path in {"hide_viewport", "hide_render", "dof.use_dof", '["mi_dof_fringe"]'}:
                 for point in points:
                     point.interpolation = "CONSTANT"
@@ -3098,8 +3090,8 @@ class Importer:
                 continue
 
             for index, point in enumerate(points):
-                frame = round(float(point.co.x), 4)
-                source_key = source_keys.get(frame)
+                source_frame = self._source_frame(float(point.co.x))
+                source_key = mi_animation.keyframe_at(timeline, source_frame, tolerance=1e-5)
                 if source_key is None:
                     continue
                 values = source_key.values
@@ -3331,6 +3323,28 @@ class Importer:
             tid: tuple(sorted(float(position) for position in timeline.keyframe_positions()))
             for tid, timeline in proj.timelines.items()
         }
+        # Keep the exact source coordinates alongside their Blender-frame
+        # counterparts. Inverting the FPS mapping can otherwise yield a value
+        # infinitesimally before an authored key, sampling the previous pose.
+        source_key_positions = sorted({
+            float(position)
+            for timeline in proj.order
+            for position in timeline.keyframe_positions()
+        })
+        output_key_positions = [self._output_frame(position) for position in source_key_positions]
+
+        def source_frame_at_output(output_frame):
+            index = bisect_left(output_key_positions, float(output_frame))
+            candidates = []
+            if index < len(output_key_positions):
+                candidates.append(index)
+            if index > 0:
+                candidates.append(index - 1)
+            if candidates:
+                nearest = min(candidates, key=lambda item: abs(output_key_positions[item] - output_frame))
+                if abs(output_key_positions[nearest] - output_frame) <= 1e-5:
+                    return source_key_positions[nearest]
+            return self._source_frame(output_frame)
 
         def is_authored_key(tid, source_frame):
             positions = authored_key_frames.get(tid, ())
@@ -3355,7 +3369,7 @@ class Importer:
             bone_source_timelines[root_id] = by_bone
 
         for f in frames:
-            source_frame = self._source_frame(f)
+            source_frame = source_frame_at_output(f)
             states = mi_data.evaluate(proj, source_frame, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
             # Blender object/bone TRS channels cannot encode time-varying shear.
             # The initial mesh residual is baked into geometry, so detect when
