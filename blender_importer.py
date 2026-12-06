@@ -673,6 +673,18 @@ class SuiteExtras:
             data, values.get("CAM_FOV", 45.0)
         )
         mi_builder.Importer._apply_camera_dof(data, values)
+        # Preserve Mine-imator's post-process toggles on each camera. Blender's compositor
+        # is scene-level, so these are also used to build the current scene pipeline.
+        for key in (
+            "CAM_BLOOM", "CAM_GRAIN", "CAM_VIGNETTE", "CAM_CA",
+            "CAM_DISTORT", "CAM_COLOR_CORRECTION", "CAM_TONEMAPPER",
+            "CAM_LENS_DIRT", "CAM_LENS_DIRT_BLOOM", "CAM_LENS_DIRT_GLOW",
+            "CAM_BLOOM_RADIUS", "CAM_BLOOM_INTENSITY", "CAM_BLOOM_RATIO",
+            "CAM_BLOOM_BLEND", "CAM_CA_DISTORT_CHANNELS", "CAM_DISTORT_REPEAT",
+        ):
+            value = values.get(key)
+            if value is not None:
+                data["mi_" + key.lower()] = value
         return data
 
     def _descendants(self, tl: Any) -> list[Any]:
@@ -934,6 +946,7 @@ class SceneImporter:
         self._audit_world_size()
         self._environment()
         self._mcprep_materials()
+        self._setup_camera_compositor()
         if not options.animation:
             self._ensure_static()
         if options.outer_layers_3d:
@@ -1112,6 +1125,108 @@ class SceneImporter:
         except Exception as exc:
             self.report.fallbacks.append(f"MCprep material preparation skipped: {exc}")
 
+
+    def _setup_camera_compositor(self) -> None:
+        """Build Blender compositor equivalents for the active Mine-imator camera effects.
+
+        Mine-imator's effects are custom shaders; these nodes are intentionally documented
+        approximations, not claims of pixel-identical shader reproduction.
+        """
+        scene = self.context.scene
+        camera = scene.camera
+        if camera is None or camera.type != "CAMERA":
+            return
+        data = camera.data
+        enabled = lambda name: bool(data.get("mi_" + name.lower(), False))
+        bloom = enabled("CAM_BLOOM")
+        vignette = enabled("CAM_VIGNETTE")
+        chromatic = enabled("CAM_CA")
+        distortion = enabled("CAM_DISTORT")
+        if not any((bloom, vignette, chromatic, distortion)):
+            return
+
+        scene.use_nodes = True
+        tree = scene.node_tree
+        nodes, links = tree.nodes, tree.links
+        nodes.clear()
+        render = nodes.new("CompositorNodeRLayers")
+        render.name = "Mine-imator Source"
+        render.label = "Mine-imator source render"
+        render.location = (-700, 100)
+        output = nodes.new("CompositorNodeComposite")
+        output.location = (650, 100)
+        current = render.outputs.get("Image")
+
+        if bloom:
+            glow = nodes.new("CompositorNodeGlare")
+            glow.name = "MI Bloom Approximation"
+            glow.label = "Mine-imator Bloom (Glare approximation)"
+            glow.glare_type = "FOG_GLOW"
+            try:
+                glow.quality = "HIGH"
+            except (AttributeError, TypeError):
+                pass
+            threshold = glow.inputs.get("Threshold")
+            if threshold is not None:
+                threshold.default_value = 1.0
+            size = glow.inputs.get("Size")
+            if size is not None:
+                size.default_value = 0.5
+            glow.location = (-430, 100)
+            links.new(current, glow.inputs.get("Image"))
+            current = glow.outputs.get("Image")
+
+        if chromatic or distortion:
+            lens = nodes.new("CompositorNodeLensdist")
+            lens.name = "MI Lens Distortion"
+            lens.label = "Mine-imator lens distortion / chromatic aberration"
+            lens.location = (-170, 100)
+            distortion_socket = lens.inputs.get("Distortion")
+            dispersion_socket = lens.inputs.get("Dispersion")
+            if distortion_socket is not None:
+                distortion_socket.default_value = 0.015 if distortion else 0.0
+            if dispersion_socket is not None:
+                dispersion_socket.default_value = 0.01 if chromatic else 0.0
+            links.new(current, lens.inputs.get("Image"))
+            current = lens.outputs.get("Image")
+
+        if vignette:
+            ellipse = nodes.new("CompositorNodeEllipseMask")
+            ellipse.name = "MI Vignette Shape"
+            ellipse.label = "Mine-imator vignette mask (approximation)"
+            ellipse.x = 0.5
+            ellipse.y = 0.5
+            ellipse.width = 0.88
+            ellipse.height = 0.88
+            ellipse.location = (-150, -220)
+
+            blur = nodes.new("CompositorNodeBlur")
+            blur.name = "MI Vignette Feather"
+            blur.filter_type = "GAUSS"
+            blur.size_x = 180
+            blur.size_y = 180
+            blur.location = (50, -220)
+            links.new(ellipse.outputs.get("Mask"), blur.inputs.get("Image"))
+
+            multiply = nodes.new("CompositorNodeMixRGB")
+            multiply.name = "MI Vignette"
+            multiply.label = "Mine-imator vignette (soft multiply)"
+            multiply.blend_type = "MULTIPLY"
+            multiply.inputs[0].default_value = 1.0
+            multiply.location = (350, 100)
+            links.new(current, multiply.inputs[1])
+            links.new(blur.outputs.get("Image"), multiply.inputs[2])
+            current = multiply.outputs.get("Image")
+
+        links.new(current, output.inputs.get("Image"))
+        data["mi_compositor_approximation"] = "Blender compositor approximation; Mine-imator shader parity is not guaranteed"
+        self.report.notes.append(
+            "Camera post-processing: compositor approximations enabled for "
+            + ", ".join(name for name, state in (
+                ("bloom", bloom), ("vignette", vignette),
+                ("chromatic aberration", chromatic), ("lens distortion", distortion),
+            ) if state)
+        )
 
     def _ensure_static(self) -> None:
         if not self.root_collection:
