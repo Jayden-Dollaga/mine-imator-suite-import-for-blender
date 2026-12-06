@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-*.blend
-*.blend1
-*.zip
-.pytest_cache/
-.idea/
-.vscode/
-
