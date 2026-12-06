@@ -726,7 +726,7 @@ class MIBRIDGE_PT_import_options(Panel):
     bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "MI Bridge"
+    bl_category = "Project Settings"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
@@ -971,7 +971,7 @@ class MIBRIDGE_PT_render_settings(Panel):
         layout.label(text=f"Effective: {round(render.resolution_x * render.resolution_percentage / 100)} × {round(render.resolution_y * render.resolution_percentage / 100)} px")
         layout.separator()
         layout.label(text="Blender output", icon="RENDER_STILL")
-        layout.prop(render, "image_settings", text="Format")
+        layout.prop(render.image_settings, "file_format", text="Format")
         layout.prop(render, "film_transparent", text="Transparent background")
         if scene.render.engine == "CYCLES":
             layout.prop(scene.cycles, "samples", text="Render samples")
