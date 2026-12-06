@@ -246,15 +246,48 @@ class MinecraftAssets:
 
 
 def find_project_file(project_folder, filename):
-    """Busca un archivo de recurso del proyecto (ruta relativa o por nombre)."""
+    """Resolve a project asset by path first, then by an unambiguous basename.
+
+    Mine-imator projects can store Windows-style paths even when imported on
+    another platform. Match relative paths case-insensitively, but never choose
+    an arbitrary same-named file when a project contains duplicate basenames.
+    """
     if not filename:
         return None
-    p = filename if os.path.isabs(filename) else os.path.join(project_folder, filename)
-    if os.path.isfile(p):
-        return p
-    base = os.path.basename(filename).lower()
-    for root, _dirs, files in os.walk(project_folder):
-        for f in files:
-            if f.lower() == base:
-                return os.path.join(root, f)
+
+    raw = str(filename).strip()
+    if not raw:
+        return None
+
+    # Preserve absolute paths, while normalizing separators for project-relative
+    # paths exported on Windows and imported on POSIX (or vice versa).
+    direct = raw if os.path.isabs(raw) else os.path.join(
+        project_folder, raw.replace('\\\\', os.sep).replace('/', os.sep)
+    )
+    if os.path.isfile(direct):
+        return os.path.abspath(direct)
+
+    normalized = raw.replace('\\\\', '/').replace('\\', '/').lstrip('./')
+    normalized = '/'.join(part for part in normalized.split('/') if part not in ('', '.'))
+    wanted_path = normalized.casefold()
+    wanted_base = os.path.basename(normalized).casefold()
+
+    path_matches = []
+    basename_matches = []
+    for root, dirs, files in os.walk(project_folder):
+        dirs.sort(key=str.casefold)
+        for name in sorted(files, key=str.casefold):
+            candidate = os.path.join(root, name)
+            relative = os.path.relpath(candidate, project_folder).replace(os.sep, '/')
+            if relative.casefold() == wanted_path:
+                path_matches.append(candidate)
+            if name.casefold() == wanted_base:
+                basename_matches.append(candidate)
+
+    if len(path_matches) == 1:
+        return os.path.abspath(path_matches[0])
+    if len(path_matches) > 1:
+        return None
+    if len(basename_matches) == 1:
+        return os.path.abspath(basename_matches[0])
     return None
