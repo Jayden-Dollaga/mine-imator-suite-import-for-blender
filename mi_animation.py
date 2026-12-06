@@ -154,14 +154,16 @@ def simplify_sample_indices(samples, tolerance=1e-3, protected_frames=(), frame_
     ordered_anchors = sorted(anchors)
     keep = set(ordered_anchors)
 
-    def reduce_segment(left, right):
+    stack = [(left, right) for left, right in zip(ordered_anchors, ordered_anchors[1:])]
+    while stack:
+        left, right = stack.pop()
         if right <= left + 1:
-            return
+            continue
         x0, y0 = samples[left]
         x1, y1 = samples[right]
         span = x1 - x0
         if span <= 0.0:
-            return
+            continue
         worst_index = None
         worst_error = float(tolerance)
         for index in range(left + 1, right):
@@ -173,11 +175,9 @@ def simplify_sample_indices(samples, tolerance=1e-3, protected_frames=(), frame_
                 worst_index = index
         if worst_index is not None:
             keep.add(worst_index)
-            reduce_segment(left, worst_index)
-            reduce_segment(worst_index, right)
+            stack.append((left, worst_index))
+            stack.append((worst_index, right))
 
-    for left, right in zip(ordered_anchors, ordered_anchors[1:]):
-        reduce_segment(left, right)
     return tuple(sorted(keep))
 
 
