@@ -1283,7 +1283,7 @@ class Importer:
         if timeline.type != 'text':
             return 0
 
-        start, end = self.project.frame_range()
+        start, _end = self.project.frame_range()
         default_values = timeline.values_at(start)
         initial_body = str(default_values.get('TEXT') or timeline.text or timeline.name or '')
         bodies = [initial_body]
@@ -1295,9 +1295,11 @@ class Importer:
             primary.data.body = initial_body
             return 0
 
-        variants = {initial_body: primary}
-        primary.data.body = initial_body
-        for index, body in enumerate(bodies[1:], 1):
+        # The original object remains the animated transform/parent anchor. Each
+        # actual string is a child object, because Blender cannot keyframe FONT.body.
+        primary.data.body = ''
+        variants = {}
+        for index, body in enumerate(bodies):
             curve = bpy.data.curves.new("%s_Text_%02d" % (primary.name, index), 'FONT')
             curve.body = body
             curve.size = primary.data.size
@@ -1313,19 +1315,39 @@ class Importer:
             variant['mi_text_variant'] = True
             variants[body] = variant
 
-        # Text is a step property in Mine-imator. Key all variants at each authored
-        # TEXT change so Blender switches the visible object instead of interpolating.
         switch_frames = {float(start)}
         switch_frames.update(
-            float(key.position) for key in timeline.keyframes
-            if 'TEXT' in key.values
+            float(key.position) for key in timeline.keyframes if 'TEXT' in key.values
         )
+        # Visibility inherited from any ancestor must also update the child text
+        # objects: Blender does not automatically hide children with their parent.
+        parent_id = timeline.parent
+        visited = set()
+        while parent_id and parent_id not in visited:
+            visited.add(parent_id)
+            parent = self.project.timelines.get(parent_id)
+            if parent is None:
+                break
+            if any('VISIBLE' in key.values for key in parent.keyframes):
+                switch_frames.update(float(key.position) for key in parent.keyframes)
+            parent_id = parent.parent
+
         for source_frame in sorted(switch_frames):
-            values = timeline.values_at(source_frame)
+            evaluated = mi_data.evaluate(
+                self.project, source_frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, 'no_scale', ()),
+            )
+            state = evaluated.get(timeline.id)
+            values = state.values if state is not None else timeline.values_at(source_frame)
             active_body = str(values.get('TEXT') or timeline.text or timeline.name or '')
+            visible = (
+                not timeline.hide
+                and state is not None
+                and (state.inherit.get('VISIBLE', 1) or 0) > 0
+            )
             output_frame = self._output_frame(source_frame)
             for body, variant in variants.items():
-                hidden = body != active_body
+                hidden = (body != active_body) or not visible
                 variant.hide_viewport = hidden
                 variant.hide_render = hidden
                 variant.keyframe_insert(data_path='hide_viewport', frame=output_frame)
@@ -1335,7 +1357,7 @@ class Importer:
                         for point in curve.keyframe_points:
                             point.interpolation = 'CONSTANT'
                         curve.update()
-        return len(variants) - 1
+        return len(variants)
 
     def run(self, context, collection=None):
         proj = self.project
