@@ -2841,7 +2841,14 @@ class Importer:
         scene.frame_set(whole_frame, subframe=output_frame - whole_frame)
         self.animation_baked = True
         self.animation_mode = 'baked'
-        self.log("Animation baked: source frames %d-%d mapped to Blender frames %d-%d at %d FPS" % (start, end, scene.frame_start, scene.frame_end, self.output_fps))
+        self.log(
+            "Animation bake completed: %d sample times, %d object timelines, %d bone channels, "
+            "%d visibility timelines; source frames %d-%d mapped to Blender frames %d-%d at %d FPS"
+            % (
+                len(frames), len(last_transform), len(last_bone), len(last_visibility),
+                start, end, scene.frame_start, scene.frame_end, self.output_fps,
+            )
+        )
 
 
 def as_bool_num(v):
