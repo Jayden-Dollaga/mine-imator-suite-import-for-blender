@@ -1503,6 +1503,26 @@ class Importer:
                             continue
                         resource_id = state.inherit.get(property_name)
                         selected_path = resolve_path(resource_id) or initial_path
+                        if role == 'material' and resource_id and str(resource_id).lower() != 'none':
+                            resource = self.project.resource(resource_id)
+                            try:
+                                selected_format = int(resource.data.get('material_format', 0) or 0) if resource else 0
+                            except (TypeError, ValueError):
+                                selected_format = 0
+                            initial_format = int(image_node.get('mi_material_format', 0) or 0)
+                            if selected_format and initial_format and selected_format != initial_format:
+                                warning_key = (str(resource_id), selected_format, initial_format)
+                                warned = getattr(self, '_material_format_warnings', set())
+                                if warning_key not in warned:
+                                    warned.add(warning_key)
+                                    self._material_format_warnings = warned
+                                    self.log(
+                                        "Warning: animated material map '%s' uses format %d, but the imported "
+                                        "shader graph is format %d; keeping the original map for this segment"
+                                        % (resource.filename if resource else resource_id,
+                                           selected_format, initial_format)
+                                    )
+                                selected_path = initial_path
                         if not os.path.isfile(selected_path):
                             selected_path = initial_path
                         selected_path = os.path.abspath(selected_path)
