@@ -64,6 +64,30 @@ class TransitionNormalizationTests(unittest.TestCase):
         }, 34)
         self.assertAlmostEqual(timeline.values_at(5)["POS_X"], 2.5, places=7)
 
+    def test_fractional_keyframe_positions_are_preserved(self):
+        timeline = mi_data.Timeline({
+            "id": "fractional",
+            "type": "shape",
+            "keyframes": {
+                "0.25": {"POS_X": 1.0},
+                "2.75": {"POS_X": 5.0},
+            },
+        }, 34)
+        self.assertEqual(timeline.keyframe_positions(), [0.25, 2.75])
+        self.assertAlmostEqual(timeline.values_at(1.5)["POS_X"], 3.0, places=7)
+
+    def test_non_finite_keyframe_positions_are_ignored(self):
+        timeline = mi_data.Timeline({
+            "id": "invalid",
+            "type": "shape",
+            "keyframes": {
+                "nan": {"POS_X": 1.0},
+                "inf": {"POS_X": 2.0},
+                "1.5": {"POS_X": 3.0},
+            },
+        }, 34)
+        self.assertEqual(timeline.keyframe_positions(), [1.5])
+
     def test_bezier_endpoints(self):
         self.assertEqual(mi_data.ease_bezier(0.0, 1.0, 0.0, 0.0, 1.0), 0.0)
         self.assertEqual(mi_data.ease_bezier(1.0, 1.0, 0.0, 0.0, 1.0), 1.0)
