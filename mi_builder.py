@@ -3636,9 +3636,10 @@ class Importer:
         self.animation_mode = 'baked'
         self.log(
             "Animation bake completed: %d sample times, %d object timelines, %d bone channels, "
-            "%d visibility timelines; source frames %d-%d mapped to Blender frames %d-%d at %d FPS"
+            "%d visibility timelines; removed %d redundant transform keys; "
+            "source frames %d-%d mapped to Blender frames %d-%d at %d FPS"
             % (
-                len(frames), len(last_transform), len(last_bone), len(last_visibility),
+                len(frames), len(last_transform), len(last_bone), len(last_visibility), optimized,
                 start, end, scene.frame_start, scene.frame_end, self.output_fps,
             )
         )
