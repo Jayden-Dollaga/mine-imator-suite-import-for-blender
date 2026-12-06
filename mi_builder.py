@@ -2669,7 +2669,7 @@ class Importer:
             worlds = {}
             for tid in movable:
                 state = states[tid]
-                engine_matrix = Matrix(state.matrix_render)
+                engine_matrix = gm_to_matrix(state.matrix_render)
                 timeline = proj.timelines[tid]
                 if timeline.type == "camera" and bool(state.values.get("CAM_SHAKE", False)):
                     engine_matrix = self._camera_shake_matrix(
