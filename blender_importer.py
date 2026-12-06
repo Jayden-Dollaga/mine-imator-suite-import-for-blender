@@ -56,8 +56,8 @@ class ImportOptions:
     frame: int = 0
     animation: bool = True
     anim_step: int = 1
-    project_tempo: float = 0.0  # 0 = use the tempo stored in the Mine-imator project
-    scene_fps: int = 0  # 0 = match the selected project tempo
+    project_tempo: float = 24.0  # default source-tempo interpretation
+    scene_fps: int = 24  # default Blender output rate
     unit_scale: float = 1.0 / 16.0
     import_hidden: bool = True
     pack_textures: bool = True
