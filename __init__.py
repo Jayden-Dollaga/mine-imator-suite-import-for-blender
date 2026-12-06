@@ -712,6 +712,7 @@ def _draw_settings(layout: bpy.types.UILayout, settings: MIBRIDGE_PG_settings, c
 class MIBRIDGE_PT_panel(Panel):
     bl_label = "Project Properties"
     bl_idname = "MIBRIDGE_PT_panel"
+    bl_order = 0
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "MI Bridge"
@@ -724,6 +725,7 @@ class MIBRIDGE_PT_panel(Panel):
 class MIBRIDGE_PT_project_settings(Panel):
     bl_label = "Project Settings"
     bl_idname = "MIBRIDGE_PT_project_settings"
+    bl_order = 0
     bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -773,8 +775,9 @@ class MIBRIDGE_PT_import_options(Panel):
 
 
 class MIBRIDGE_PT_environment(Panel):
-    bl_label = "MI Environment"
+    bl_label = "Environment"
     bl_idname = "MIBRIDGE_PT_environment"
+    bl_order = 3
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "MI Bridge"
@@ -980,6 +983,7 @@ class MIBRIDGE_PT_project_timing(Panel):
 class MIBRIDGE_PT_render_settings(Panel):
     bl_label = "Render Settings"
     bl_idname = "MIBRIDGE_PT_render_settings"
+    bl_order = 1
     bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1006,6 +1010,7 @@ class MIBRIDGE_PT_render_settings(Panel):
 class MIBRIDGE_PT_library(Panel):
     bl_label = "Library"
     bl_idname = "MIBRIDGE_PT_library"
+    bl_order = 2
     bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1028,6 +1033,7 @@ class MIBRIDGE_PT_library(Panel):
 class MIBRIDGE_PT_resources(Panel):
     bl_label = "Resource"
     bl_idname = "MIBRIDGE_PT_resources"
+    bl_order = 4
     bl_parent_id = "MIBRIDGE_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -1176,6 +1182,7 @@ CAMERA_PROPERTY_LABELS = {
 class MIBRIDGE_PT_camera(Panel):
     bl_label = "Camera Properties"
     bl_idname = "MIBRIDGE_PT_camera"
+    bl_order = 1
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "MI Bridge"
