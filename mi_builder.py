@@ -2743,6 +2743,12 @@ class Importer:
         action = getattr(anim_data, "action", None)
         if action is None:
             return
+        if timeline is None:
+            try:
+                source_timeline_id = owner.get("mi_source_timeline_id")
+                timeline = self.project.timelines.get(str(source_timeline_id)) if source_timeline_id else None
+            except (AttributeError, TypeError, ReferenceError):
+                timeline = None
 
         curves = Importer._action_fcurves(owner)
         for curve in curves:
