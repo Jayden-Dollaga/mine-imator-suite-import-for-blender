@@ -274,6 +274,8 @@ class ModelPart:
 
         self.shapes = []
         for s in m.get('shapes') or []:
+            if not isinstance(s, dict):
+                continue
             sh = ModelShape(s, self)
             if sh.valid:
                 self.shapes.append(sh)
@@ -281,6 +283,8 @@ class ModelPart:
         root.part_map[self.name] = self
         self.parts = []
         for p in m.get('parts') or []:
+            if not isinstance(p, dict):
+                continue
             part = ModelPart(p, self, root)
             if part.valid:
                 self.parts.append(part)
@@ -314,7 +318,7 @@ class ModelPart:
 class ModelShape:
     def __init__(self, m, part):
         self.valid = False
-        if m.get('visible') is False:
+        if not isinstance(m, dict) or m.get('visible') is False:
             return
         if not isinstance(m.get('type'), str) or m['type'] not in ('block', 'plane'):
             return
