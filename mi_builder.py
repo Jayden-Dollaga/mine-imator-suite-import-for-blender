@@ -2779,12 +2779,6 @@ class Importer:
                     for i in range(4) for j in range(4)
                 ) > 1e-4:
                     self.shear_warnings.add(tid)
-                    timeline = proj.timelines.get(tid)
-                    self.log(
-                        "Warning: '%s' (timeline %s) develops animated hierarchy shear; "
-                        "the current Blender TRS bake cannot represent that residual exactly"
-                        % ((timeline.name or timeline.type) if timeline else tid, tid)
-                    )
             worlds = {}
             for tid in movable:
                 state = states[tid]
@@ -2946,6 +2940,20 @@ class Importer:
                 start, end, scene.frame_start, scene.frame_end, self.output_fps,
             )
         )
+        if self.shear_warnings:
+            names = []
+            for tid in sorted(self.shear_warnings):
+                timeline = proj.timelines.get(tid)
+                names.append((timeline.name or timeline.type) if timeline else str(tid))
+            preview = ", ".join(names[:12])
+            if len(names) > 12:
+                preview += ", and %d more" % (len(names) - 12)
+            self.log(
+                "Animated hierarchy shear detected on %d timelines (%s). "
+                "The evaluator bake preserves the evaluated world-space motion, "
+                "but Blender's editable TRS channels cannot encode the residual shear."
+                % (len(names), preview)
+            )
 
 
 def as_bool_num(v):
