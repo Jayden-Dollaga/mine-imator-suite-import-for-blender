@@ -2480,10 +2480,10 @@ class Importer:
                 if interpolation != "BEZIER" or index + 1 >= len(points):
                     continue
                 next_point = points[index + 1]
-                next_frame = int(round(next_point.co.x))
+                next_frame = float(next_point.co.x)
                 if next_frame <= frame:
                     continue
-                duration = float(next_frame - frame)
+                duration = next_frame - frame
                 delta = float(next_point.co.y - point.co.y)
                 in_x = float(values.get("EASE_IN_X", 1.0) if values.get("EASE_IN_X") is not None else 1.0)
                 in_y = float(values.get("EASE_IN_Y", 0.0) if values.get("EASE_IN_Y") is not None else 0.0)
@@ -2602,7 +2602,9 @@ class Importer:
                 self._set_native_interpolation(camera_data, timeline)
 
         self._set_camera_cut_markers(scene)
-        scene.frame_set(self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start))
+        output_frame = self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start)
+        whole_frame = math.floor(output_frame)
+        scene.frame_set(whole_frame, subframe=output_frame - whole_frame)
         self.animation_mode = "native"
         self.animation_baked = False
         self.log(
@@ -2626,9 +2628,13 @@ class Importer:
         ) else self.opt.anim_step
         output_start = int(round(self._output_frame(start)))
         output_end = int(round(self._output_frame(end)))
-        frames = list(range(output_start, output_end + 1, max(1, step)))
-        if frames[-1] != output_end:
-            frames.append(output_end)
+        frames = set(float(frame) for frame in range(output_start, output_end + 1, max(1, step)))
+        frames.add(float(output_end))
+        # Preserve every authored source key exactly, including keys that land
+        # between integer Blender frames when the FPS ratio is non-integral.
+        for timeline in proj.order:
+            frames.update(self._output_frame(key.position) for key in timeline.keyframes)
+        frames = sorted(frames)
         last_transform = {}
         last_visibility = {}
         last_bone = {}
@@ -2797,7 +2803,9 @@ class Importer:
                         bone_timelines[spec[1]] = timeline
             self._set_baked_interpolation(rig["obj"], bone_timelines=bone_timelines)
         self._set_camera_cut_markers(scene)
-        scene.frame_set(self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start))
+        output_frame = self._output_frame(self.opt.frame if start <= self.opt.frame <= end else start)
+        whole_frame = math.floor(output_frame)
+        scene.frame_set(whole_frame, subframe=output_frame - whole_frame)
         self.animation_baked = True
         self.animation_mode = 'baked'
         self.log("Animation baked: source frames %d-%d mapped to Blender frames %d-%d at %d FPS" % (start, end, scene.frame_start, scene.frame_end, self.output_fps))
