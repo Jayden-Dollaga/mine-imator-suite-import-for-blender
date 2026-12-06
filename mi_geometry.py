@@ -107,9 +107,7 @@ class ModelFile:
         self.base = base
         self.name = data.get('name', '')
         self.texture_name = data.get('texture', '')
-        ts = point2d(data.get('texture_size'), (64, 64))
-        s = max(ts)
-        self.texture_size = (s, s)
+        self.texture_size = _texture_size(data.get('texture_size'), (64.0, 64.0))
         self.scale = point3d(data.get('scale'), (1, 1, 1))
         self.floor_box_uvs = as_bool(data.get('floor_box_uvs'), False)
         self.player_skin = as_bool(data.get('player_skin'), False)
@@ -145,6 +143,26 @@ class ModelFile:
     @classmethod
     def load_data(cls, data):
         return cls(data, 'mc', None)
+
+
+def _texture_size(value, default=(64.0, 64.0)):
+    """Return the model's real (width, height) texture dimensions.
+
+    Mine-imator UVs are normalized independently on each axis. Keeping a
+    non-square texture square here shifts and scales every generated UV island.
+    Invalid or non-positive dimensions fall back per axis to the inherited size.
+    """
+    try:
+        size = point2d(value, default)
+        result = []
+        for index in range(2):
+            number = float(size[index])
+            if not math.isfinite(number) or number <= 0.0:
+                number = float(default[index])
+            result.append(number)
+        return tuple(result)
+    except (TypeError, ValueError, OverflowError):
+        return tuple(float(v) for v in default)
 
 
 def _color_mul(a, b):
@@ -184,9 +202,7 @@ class ModelPart:
 
         if isinstance(m.get('texture'), str):
             self.texture_name = m['texture']
-            ts = point2d(m.get('texture_size'), parent.texture_size)
-            s = max(ts)
-            self.texture_size = (s, s)
+            self.texture_size = _texture_size(m.get('texture_size'), parent.texture_size)
         else:
             self.texture_name = parent.texture_name
             self.texture_size = parent.texture_size
@@ -331,9 +347,7 @@ class ModelShape:
 
         if isinstance(m.get('texture'), str):
             self.texture_name = m['texture']
-            ts = point2d(m.get('texture_size'), part.texture_size)
-            s = max(ts)
-            self.texture_size = (s, s)
+            self.texture_size = _texture_size(m.get('texture_size'), part.texture_size)
         else:
             self.texture_name = None  # hereda de la parte
             self.texture_size = part.texture_size
