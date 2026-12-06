@@ -2623,7 +2623,10 @@ class Importer:
         try:
             values = tuple(float(value) for value in raw)
             if len(values) == 16 and all(math.isfinite(value) for value in values):
-                return gm_to_matrix(values)
+                # Keep the evaluator's native 16-value, column-major representation.
+                # Callers pass this result to Converter.matrix(), which performs the
+                # one and only conversion into Blender coordinates.
+                return values
         except (TypeError, ValueError, OverflowError):
             pass
 
@@ -2642,7 +2645,15 @@ class Importer:
         if obj is not None:
             # Reverse Converter.matrix() so callers can still apply source-space
             # camera shake before converting the result into Blender coordinates.
-            return self.conv.Ci @ obj.matrix_world.copy() @ self.conv.C
+            engine_matrix = self.conv.Ci @ obj.matrix_world.copy() @ self.conv.C
+            # gm_to_matrix() consumes a column-major 16-value sequence and ignores
+            # the three perspective slots. Rebuild that exact layout for fallback.
+            return (
+                engine_matrix[0][0], engine_matrix[1][0], engine_matrix[2][0], 0.0,
+                engine_matrix[0][1], engine_matrix[1][1], engine_matrix[2][1], 0.0,
+                engine_matrix[0][2], engine_matrix[1][2], engine_matrix[2][2], 0.0,
+                engine_matrix[0][3], engine_matrix[1][3], engine_matrix[2][3], 1.0,
+            )
         return Matrix.Identity(4)
 
     def bake_animation(self, scene):
