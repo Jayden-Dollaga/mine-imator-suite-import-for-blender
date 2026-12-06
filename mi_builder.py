@@ -1128,7 +1128,11 @@ class Importer:
             return 0
 
         editor = scene.sequence_editor_create()
-        strips = getattr(editor, "strips", None) or getattr(editor, "sequences", None)
+        # Blender collections can be empty and still evaluate as False. Do not
+        # use boolean fallback here: an empty modern 'strips' collection is valid.
+        strips = getattr(editor, "strips", None)
+        if strips is None:
+            strips = getattr(editor, "sequences", None)
         if strips is None:
             self.log("Warning: this Blender version does not expose a Video Sequencer strip collection; audio was not imported")
             return 0
@@ -2613,6 +2617,30 @@ class Importer:
             % (sum(len(frames) for _tl, _obj, frames, _inherited in animated), len(animated))
         )
 
+    def _evaluated_world_matrix(self, tid, state):
+        """Convert one evaluator matrix, falling back safely for malformed timeline data."""
+        raw = getattr(state, "matrix_render", None)
+        try:
+            values = tuple(float(value) for value in raw)
+            if len(values) == 16 and all(math.isfinite(value) for value in values):
+                return self.conv.matrix(values)
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+        if not hasattr(self, "_invalid_matrix_timelines"):
+            self._invalid_matrix_timelines = set()
+        if tid not in self._invalid_matrix_timelines:
+            self._invalid_matrix_timelines.add(tid)
+            timeline = self.project.timelines.get(tid)
+            label = (timeline.name or timeline.type) if timeline else str(tid)
+            self.log(
+                "Warning: '%s' (timeline %s) returned an invalid Mine-imator transform matrix; "
+                "kept its imported base pose while continuing to bake the rest of the animation"
+                % (label, tid)
+            )
+        obj = self.objects.get(tid)
+        return obj.matrix_world.copy() if obj is not None else Matrix.Identity(4)
+
     def bake_animation(self, scene):
         proj = self.project
         start, end = proj.frame_range()
@@ -2652,7 +2680,7 @@ class Importer:
             for tid, state in states.items():
                 if tid not in self.base_residual:
                     continue  # timeline was excluded from this import
-                _decomposed, residual = decompose(self.conv.matrix(state.matrix_render))
+                _decomposed, residual = decompose(self._evaluated_world_matrix(tid, state))
                 current_residual = residual if residual is not None else Matrix.Identity(4)
                 base_residual = self.base_residual.get(tid, Matrix.Identity(4))
                 if tid not in self.shear_warnings and max(
@@ -2669,13 +2697,13 @@ class Importer:
             worlds = {}
             for tid in movable:
                 state = states[tid]
-                engine_matrix = gm_to_matrix(state.matrix_render)
+                engine_matrix = self._evaluated_world_matrix(tid, state)
                 timeline = proj.timelines[tid]
                 if timeline.type == "camera" and bool(state.values.get("CAM_SHAKE", False)):
                     engine_matrix = self._camera_shake_matrix(
                         source_frame, proj.tempo, state.values
                     ) @ engine_matrix
-                worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
+                worlds[tid], _r = decompose(engine_matrix)
             poses = {}
             for root_id, rig in self.rigs.items():
                 rp = self.rig_poses(root_id, states, worlds[root_id])
