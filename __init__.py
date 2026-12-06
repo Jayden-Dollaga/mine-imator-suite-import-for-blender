@@ -79,19 +79,85 @@ def _draw_tool_path(layout, owner, prop_name: str, kind: str) -> None:
     status_row.label(text=status, icon=icon)
 
 
+def _action_fcurves(action, animation_data):
+    """Yield F-curves from both legacy and layered Blender Actions."""
+    legacy = getattr(action, "fcurves", None)
+    if legacy is not None:
+        try:
+            yield from legacy
+        except (TypeError, RuntimeError):
+            pass
+
+    slot = getattr(animation_data, "action_slot", None)
+    if slot is None:
+        return
+    for layer in getattr(action, "layers", ()):
+        for strip in getattr(layer, "strips", ()):
+            channelbag_fn = getattr(strip, "channelbag", None)
+            if channelbag_fn is None:
+                continue
+            try:
+                channelbag = channelbag_fn(slot)
+            except (TypeError, RuntimeError, ReferenceError):
+                continue
+            if channelbag is not None:
+                yield from getattr(channelbag, "fcurves", ())
+
+
+def _retime_scene_animation(scene, old_fps: int, new_fps: int) -> int:
+    """Stretch imported animation in frame space while preserving elapsed seconds."""
+    if old_fps <= 0 or new_fps <= 0 or old_fps == new_fps:
+        return 0
+
+    origin = float(scene.get("mi_source_frame_start", scene.frame_start))
+    factor = float(new_fps) / float(old_fps)
+    actions = {}
+    for obj in scene.objects:
+        owners = (obj, getattr(obj, "data", None))
+        for owner in owners:
+            if owner is None:
+                continue
+            animation_data = getattr(owner, "animation_data", None)
+            action = getattr(animation_data, "action", None) if animation_data else None
+            if action is not None:
+                actions[action.as_pointer()] = (action, animation_data)
+
+    changed = 0
+    seen_curves = set()
+    for action, animation_data in actions.values():
+        for curve in _action_fcurves(action, animation_data):
+            pointer = curve.as_pointer()
+            if pointer in seen_curves:
+                continue
+            seen_curves.add(pointer)
+            for point in curve.keyframe_points:
+                point.co.x = origin + (point.co.x - origin) * factor
+                point.handle_left.x = origin + (point.handle_left.x - origin) * factor
+                point.handle_right.x = origin + (point.handle_right.x - origin) * factor
+                changed += 1
+            curve.update()
+
+    for marker in scene.timeline_markers:
+        marker.frame = round(origin + (marker.frame - origin) * factor)
+
+    scene.frame_start = round(origin + (scene.frame_start - origin) * factor)
+    scene.frame_end = round(origin + (scene.frame_end - origin) * factor)
+    scene.frame_set(round(origin + (scene.frame_current - origin) * factor))
+    return changed
+
+
 def _output_fps_update(self, context) -> None:
-    """Keep the Blender render output rate in sync with the MI Bridge output control."""
+    """Update output FPS and time-stretch imported animation to preserve real duration."""
     if not context or not context.scene:
         return
     scene = context.scene
-    requested = int(self.scene_fps)
-    if requested > 0:
-        scene.render.fps = requested
-        scene.render.fps_base = 1.0
-    else:
-        source_tempo = scene.get("mi_project_tempo", 24.0)
-        scene.render.fps = max(1, min(1000, round(float(source_tempo or 24.0))))
-        scene.render.fps_base = 1.0
+    requested = max(1, min(1000, int(self.scene_fps or 24)))
+    previous = int(scene.get("mi_output_fps", scene.render.fps or 24))
+    if scene.get("mi_source_frame_start") is not None and previous != requested:
+        _retime_scene_animation(scene, previous, requested)
+    scene.render.fps = requested
+    scene.render.fps_base = 1.0
+    scene["mi_output_fps"] = requested
 
 
 def _environment_update(_self, context) -> None:
@@ -365,13 +431,13 @@ class MIBRIDGE_PG_settings(PropertyGroup):
     )
     project_tempo: FloatProperty(
         name="Project tempo",
-        description="Mine-imator project tempo in frames per second. 0 uses the tempo stored in the project file; changes apply on the next import",
-        default=0.0, min=0.0, max=1000.0, precision=3,
+        description="Mine-imator source tempo used to interpret the project's keyframe positions; compare it with the detected file tempo notice",
+        default=24.0, min=1.0, max=1000.0, precision=3,
     )
     scene_fps: IntProperty(
         name="Blender FPS",
-        description="Blender output frame rate. 0 matches the Mine-imator project tempo",
-        default=0, min=0, max=1000,
+        description="Blender output frame rate. Changing it time-stretches imported animation to preserve its duration",
+        default=24, min=1, max=1000,
         update=_output_fps_update,
     )
     unit_scale: FloatProperty(
@@ -464,6 +530,7 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
         frame=settings.frame,
         animation=settings.animation,
         anim_step=settings.anim_step,
+        project_tempo=settings.project_tempo,
         scene_fps=settings.scene_fps,
         unit_scale=settings.unit_scale,
         import_hidden=settings.import_hidden,
@@ -995,9 +1062,15 @@ class MIBRIDGE_PT_project_timing(Panel):
         if source_tempo is None:
             layout.label(text="Import a Mine-imator project to detect its tempo.", icon="INFO")
         else:
-            layout.label(text=f"Detected file tempo: {float(source_tempo):g} FPS", icon="TIME")
+            detected = float(scene.get("mi_project_file_tempo", source_tempo))
+            layout.label(text=f"Detected project tempo: {detected:g} FPS", icon="TIME")
+            selected = float(scene.mi_bridge.project_tempo)
+            if abs(selected - detected) > 0.001:
+                notice = layout.box()
+                notice.label(text=f"Project uses {detected:g} FPS; setting is {selected:g} FPS.", icon="INFO")
+                notice.label(text="Adjust Project tempo manually before importing again.")
         layout.prop(scene.mi_bridge, "project_tempo", text="Project tempo")
-        layout.label(text="0 uses the tempo stored in the project file. Changes apply on the next import.")
+        layout.label(text="Default is 24 FPS. The detected project tempo is shown above.")
 
 
 
