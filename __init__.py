@@ -79,6 +79,21 @@ def _draw_tool_path(layout, owner, prop_name: str, kind: str) -> None:
     status_row.label(text=status, icon=icon)
 
 
+def _output_fps_update(self, context) -> None:
+    """Keep the Blender render output rate in sync with the MI Bridge output control."""
+    if not context or not context.scene:
+        return
+    scene = context.scene
+    requested = int(self.scene_fps)
+    if requested > 0:
+        scene.render.fps = requested
+        scene.render.fps_base = 1.0
+    else:
+        source_tempo = scene.get("mi_project_tempo", 24.0)
+        scene.render.fps = max(1, min(1000, round(float(source_tempo or 24.0))))
+        scene.render.fps_base = 1.0
+
+
 def _environment_update(_self, context) -> None:
     if context and context.scene:
         suite_environment.apply_environment(context.scene)
@@ -357,6 +372,7 @@ class MIBRIDGE_PG_settings(PropertyGroup):
         name="Blender FPS",
         description="Blender output frame rate. 0 matches the Mine-imator project tempo",
         default=0, min=0, max=1000,
+        update=_output_fps_update,
     )
     unit_scale: FloatProperty(
         name="Scale",
@@ -1007,7 +1023,7 @@ class MIBRIDGE_PT_render_settings(Panel):
         layout.separator()
         layout.label(text="Blender output", icon="RENDER_STILL")
         layout.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
-        layout.label(text="0 matches the selected Mine-imator project tempo.")
+        layout.label(text=f"Render output: {render.fps / max(render.fps_base, 0.001):g} FPS")
         layout.prop(render.image_settings, "file_format", text="Format")
         layout.prop(render, "film_transparent", text="Transparent background")
         if scene.render.engine == "CYCLES" and hasattr(scene, "cycles"):
