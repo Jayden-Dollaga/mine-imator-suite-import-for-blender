@@ -2278,7 +2278,7 @@ class Importer:
         # is TRS. Blender object channels cannot store that local residual. Check
         # authored times and interval midpoints before selecting the native path.
         frames = sorted({
-            int(frame)
+            float(frame)
             for timeline in self.project.order
             for frame in timeline.keyframe_positions()
         })
