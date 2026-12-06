@@ -395,6 +395,7 @@ class MaterialLib:
             material_node.location = (-900, -850)
             material_node['mi_texture_role'] = 'material'
             material_node['mi_texture_ref_path'] = str(key.material_tex[1]) if key.material_tex else ''
+            material_node['mi_material_format'] = int(key.material_format)
             separate = nodes.new('ShaderNodeSeparateColor')
             separate.mode = 'RGB'
             separate.location = (-650, -850)
@@ -1528,6 +1529,11 @@ class Importer:
                                 image.colorspace_settings.name = 'Non-Color'
                             except (AttributeError, TypeError):
                                 pass
+                            if getattr(self.opt, 'pack_textures', False):
+                                try:
+                                    image.pack()
+                                except RuntimeError:
+                                    pass
                         node = tree.nodes.new('ShaderNodeTexImage')
                         node.image = image
                         node.interpolation = image_node.interpolation
