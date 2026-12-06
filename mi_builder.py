@@ -2683,6 +2683,55 @@ class Importer:
         """Return the outgoing transition, snapping near-authored frames safely."""
         return mi_animation.outgoing_transition_at(timeline, frame, tolerance=1e-5)
 
+    def _optimize_baked_curves(self, owner, timeline=None, bone_timelines=None, tolerance=1e-3):
+        """Remove redundant evaluator samples without moving authored keyframes."""
+        protected_by_timeline = {}
+
+        def authored_output_frames(source_timeline):
+            if source_timeline is None:
+                return set()
+            cache_key = str(source_timeline.id)
+            if cache_key in protected_by_timeline:
+                return protected_by_timeline[cache_key]
+            frames = set()
+            current = source_timeline
+            visited = set()
+            while current is not None and current.id not in visited:
+                visited.add(current.id)
+                frames.update(self._output_frame(key.position) for key in current.keyframes)
+                current = self.project.timelines.get(current.parent) if current.parent else None
+            protected_by_timeline[cache_key] = frames
+            return frames
+
+        removed = 0
+        for curve in Importer._action_fcurves(owner):
+            if curve.data_path not in {"location", "rotation_euler", "rotation_quaternion", "scale"}:
+                continue
+            curve.update()
+            points = sorted(curve.keyframe_points, key=lambda point: float(point.co.x))
+            if len(points) <= 2:
+                continue
+
+            curve_timeline = timeline
+            if curve_timeline is None and bone_timelines and curve.data_path.startswith('pose.bones["'):
+                bone_name = curve.data_path.split('pose.bones["', 1)[1].split('"', 1)[0]
+                curve_timeline = bone_timelines.get(bone_name)
+            protected = authored_output_frames(curve_timeline)
+            samples = [(float(point.co.x), float(point.co.y)) for point in points]
+            keep = set(mi_animation.simplify_sample_indices(
+                samples, tolerance=tolerance, protected_frames=protected
+            ))
+            for index in reversed(range(len(points))):
+                if index in keep:
+                    continue
+                try:
+                    curve.keyframe_points.remove(points[index], fast=True)
+                except TypeError:
+                    curve.keyframe_points.remove(points[index])
+                removed += 1
+            curve.update()
+        return removed
+
     def _set_baked_interpolation(self, owner, timeline=None, bone_timelines=None):
         """Keep evaluator-baked samples linear, but preserve instant holds.
 
@@ -3521,9 +3570,26 @@ class Importer:
                     obj.keyframe_insert('hide_viewport', frame=f)
                     obj.keyframe_insert('hide_render', frame=f)
                     last_visibility[tid] = (hide_viewport, hide_render)
-        # The project evaluator already applied Mine-imator's easing at every
-        # sampled frame. Keep those samples exact instead of letting Blender's
-        # default Bezier handles reshape the motion between them.
+        # Reduce dense evaluator samples with a bounded error while keeping
+        # every authored key (including inherited parent keys) pinned in place.
+        # This leaves smooth curves editable without retaining one key per frame.
+        optimized = 0
+        for tid, obj in self.objects.items():
+            optimized += self._optimize_baked_curves(obj, proj.timelines.get(tid))
+        for root_id, rig in self.rigs.items():
+            bone_timelines = {}
+            for tid, spec in rig["bones"].items():
+                source_timeline = proj.timelines.get(tid)
+                if source_timeline is not None:
+                    bone_timelines[spec[0]] = source_timeline
+                    if spec[1]:
+                        bone_timelines[spec[1]] = source_timeline
+            optimized += self._optimize_baked_curves(
+                rig["obj"], bone_timelines=bone_timelines
+            )
+
+        # The project evaluator already applied Mine-imator easing at every
+        # sampled frame. Preserve instant holds and the evaluated path.
         for tid, obj in self.objects.items():
             self._set_baked_interpolation(obj, proj.timelines.get(tid))
         for tid, obj in self.objects.items():
