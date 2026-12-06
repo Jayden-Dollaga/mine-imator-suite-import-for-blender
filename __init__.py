@@ -973,7 +973,7 @@ class MIBRIDGE_PT_render_settings(Panel):
         layout.label(text="Blender output", icon="RENDER_STILL")
         layout.prop(render.image_settings, "file_format", text="Format")
         layout.prop(render, "film_transparent", text="Transparent background")
-        if scene.render.engine == "CYCLES":
+        if scene.render.engine == "CYCLES" and hasattr(scene, "cycles"):
             layout.prop(scene.cycles, "samples", text="Render samples")
 
 
@@ -1051,6 +1051,8 @@ class MIBRIDGE_PT_camera(Panel):
             ("mi_cam_bloom", "Bloom"),
             ("mi_cam_grain", "Grain"),
             ("mi_cam_vignette", "Vignette"),
+            ("mi_cam_rotate_around_point", "Rotate around point"),
+            ("mi_cam_light_management", "Light management"),
             ("mi_cam_ca", "Chromatic aberration"),
             ("mi_cam_distort", "Lens distortion"),
             ("mi_cam_color_correction", "Color correction"),
@@ -1090,6 +1092,10 @@ CLASSES = (
     MIBRIDGE_PT_environment_colors,
     MIBRIDGE_PT_environment_fog,
     MIBRIDGE_PT_environment_wind,
+    MIBRIDGE_PT_render_settings,
+    MIBRIDGE_PT_library,
+    MIBRIDGE_PT_resources,
+    MIBRIDGE_PT_camera,
 )
 
 
