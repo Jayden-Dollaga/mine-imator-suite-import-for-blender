@@ -125,6 +125,17 @@ def _retime_sequencer_audio(scene, origin: float, factor: float, new_fps: int) -
         if strip.get("mine_imator_timeline_id") is None:
             continue
 
+        # Capture retiming-key coordinates before moving the strip: Blender
+        # may move those keys along with content_start, so transform the
+        # original coordinates exactly once below.
+        retiming_keys = list(getattr(strip, "retiming_keys", ()))
+        original_key_frames = []
+        for key in retiming_keys:
+            try:
+                original_key_frames.append((key, float(key.timeline_frame)))
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                continue
+
         # Move the source content position in timeline space. Handle offsets
         # are frame-based too, so scale them to preserve trims in seconds.
         start_attr = "content_start" if hasattr(strip, "content_start") else "frame_start"
@@ -156,9 +167,9 @@ def _retime_sequencer_audio(scene, origin: float, factor: float, new_fps: int) -
         # Pitch is represented by Sequencer retiming keys in Blender 5.x.
         # Their timeline coordinates must stretch with the strip, while the
         # source-to-timeline ratio (and therefore pitch) remains unchanged.
-        for key in getattr(strip, "retiming_keys", ()):
+        for key, original_frame in original_key_frames:
             try:
-                key.timeline_frame = round(origin + (float(key.timeline_frame) - origin) * factor)
+                key.timeline_frame = round(origin + (original_frame - origin) * factor)
             except (AttributeError, TypeError, ValueError, RuntimeError):
                 continue
         changed += 1
