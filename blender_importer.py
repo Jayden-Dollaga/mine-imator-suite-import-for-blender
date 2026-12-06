@@ -17,6 +17,7 @@ import math
 import os
 import subprocess
 import tempfile
+import struct
 
 import bpy
 from mathutils import Matrix, Vector
@@ -748,7 +749,12 @@ class SuiteExtras:
         mineways = core.find_mineways(owner.options.mineways_path)
         world_ok = bool(bounds) and region_dir.is_dir() and world_dir.is_dir()
         if (not mineways or not world_ok) and cache_path and owner.assets:
-            _import_meshcache_world(cache_path, world_name, root, tl, template, collection, project_path, owner.assets, report)
+            try:
+                _import_meshcache_world(cache_path, world_name, root, tl, template, collection, project_path, owner.assets, report)
+            except (OSError, EOFError, ValueError, struct.error) as exc:
+                details = f"Meshcache could not be imported: {exc}"
+                report.fallbacks.append(f"{world_name}: {details}")
+                self._placeholder(root, world_name, details)
             return
         if not mineways:
             details = "Mineways is not configured and no matching Mine-imator meshcache was found"
