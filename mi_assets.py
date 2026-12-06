@@ -267,8 +267,13 @@ def find_project_file(project_folder, filename):
     if os.path.isfile(direct):
         return os.path.abspath(direct)
 
-    normalized = raw.replace(chr(92), '/').lstrip('./')
-    normalized = '/'.join(part for part in normalized.split('/') if part not in ('', '.'))
+    normalized = raw.replace(chr(92), '/')
+    while normalized.startswith('./'):
+        normalized = normalized[2:]
+    parts = [part for part in normalized.split('/') if part not in ('', '.')]
+    if '..' in parts:
+        return None
+    normalized = '/'.join(parts)
     wanted_path = normalized.casefold()
     wanted_base = os.path.basename(normalized).casefold()
 
