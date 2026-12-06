@@ -66,10 +66,11 @@ class ModelFileLoadingTests(unittest.TestCase):
             "texture_size": [128, 64],
             "parts": [{
                 "name": "Body",
+                "texture": "body.png",
                 "texture_size": [32, 16],
                 "shapes": [{
                     "type": "block", "from": [0, 0, 0], "to": [8, 8, 8],
-                    "texture_size": [16, 8]
+                    "texture": "detail.png", "texture_size": [16, 8]
                 }]
             }],
         }, "file", None)
