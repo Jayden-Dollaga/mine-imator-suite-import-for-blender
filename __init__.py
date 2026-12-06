@@ -348,9 +348,14 @@ class MIBRIDGE_PG_settings(PropertyGroup):
         description="Output frames between evaluator-baked keys when native animation is not supported",
         default=1, min=1, max=50,
     )
+    project_tempo: FloatProperty(
+        name="Project tempo",
+        description="Mine-imator project tempo in frames per second. 0 uses the tempo stored in the project file; changes apply on the next import",
+        default=0.0, min=0.0, max=1000.0, precision=3,
+    )
     scene_fps: IntProperty(
         name="Blender FPS",
-        description="Output frame rate; 0 uses Mine-imator project tempo. Animation duration is preserved when this differs from source tempo",
+        description="Blender output frame rate. 0 matches the Mine-imator project tempo",
         default=0, min=0, max=1000,
     )
     unit_scale: FloatProperty(
@@ -974,9 +979,9 @@ class MIBRIDGE_PT_project_timing(Panel):
         if source_tempo is None:
             layout.label(text="Import a Mine-imator project to detect its tempo.", icon="INFO")
         else:
-            layout.label(text=f"Mine-imator tempo: {float(source_tempo):g} FPS", icon="TIME")
-        layout.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
-        layout.label(text="0 uses the source tempo; changing FPS preserves animation duration.")
+            layout.label(text=f"Detected file tempo: {float(source_tempo):g} FPS", icon="TIME")
+        layout.prop(scene.mi_bridge, "project_tempo", text="Project tempo")
+        layout.label(text="0 uses the tempo stored in the project file. Changes apply on the next import.")
 
 
 
@@ -1001,6 +1006,8 @@ class MIBRIDGE_PT_render_settings(Panel):
         layout.label(text=f"Effective: {round(render.resolution_x * render.resolution_percentage / 100)} × {round(render.resolution_y * render.resolution_percentage / 100)} px")
         layout.separator()
         layout.label(text="Blender output", icon="RENDER_STILL")
+        layout.prop(scene.mi_bridge, "scene_fps", text="Blender FPS")
+        layout.label(text="0 matches the selected Mine-imator project tempo.")
         layout.prop(render.image_settings, "file_format", text="Format")
         layout.prop(render, "film_transparent", text="Transparent background")
         if scene.render.engine == "CYCLES" and hasattr(scene, "cycles"):
