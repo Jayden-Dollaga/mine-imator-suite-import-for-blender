@@ -127,6 +127,28 @@ class SourceTrackTests(unittest.TestCase):
             "instant",
         )
 
+
+    def test_sample_reduction_keeps_authored_keys_and_linear_shape(self):
+        samples = [(float(frame), float(frame) * 2.0) for frame in range(101)]
+        kept = mi_animation.simplify_sample_indices(
+            samples, tolerance=1e-4, protected_frames=(25, 75)
+        )
+        self.assertEqual([samples[index][0] for index in kept], [0.0, 25.0, 75.0, 100.0])
+
+    def test_sample_reduction_retains_curvature_within_tolerance(self):
+        samples = [(float(frame), float(frame * frame)) for frame in range(11)]
+        kept = mi_animation.simplify_sample_indices(samples, tolerance=0.1)
+        self.assertGreater(len(kept), 2)
+        self.assertEqual(kept[0], 0)
+        self.assertEqual(kept[-1], 10)
+
+    def test_sample_reduction_keeps_duplicate_or_flat_values_safely(self):
+        samples = [(0.0, 2.0), (1.0, 2.0), (2.0, 2.0), (3.0, 2.0)]
+        self.assertEqual(
+            mi_animation.simplify_sample_indices(samples, tolerance=0.0),
+            (0, 3),
+        )
+
     def test_named_transitions_map_to_native_blender_easing(self):
         cases = {
             "linear": ("LINEAR", "AUTO"),
