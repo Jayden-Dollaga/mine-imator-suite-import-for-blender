@@ -2790,7 +2790,7 @@ class Importer:
                     if keyframes and float(source_frame) >= min(
                         float(key.position) for key in keyframes
                     ):
-                        active_transitions.append(mi_animation._normalize_transition(
+                        active_transitions.append(mi_data.normalize_transition(
                             mi_animation.outgoing_transition_at(
                                 transition_timeline, source_frame, tolerance=1e-5
                             )
