@@ -1421,33 +1421,83 @@ class Importer:
         self.log("Animated PBR materials: %d object timelines, %d private material datablocks" %
                  (len(node_targets), sum(len(items) for items in node_targets.values())))
 
+    def _text_font(self, resource_id):
+        """Load a Mine-imator font resource once and return its Blender font datablock."""
+        if not resource_id or str(resource_id).lower() == 'none':
+            return None
+        cache = getattr(self, '_project_font_cache', None)
+        if cache is None:
+            cache = self._project_font_cache = {}
+        if resource_id in cache:
+            return cache[resource_id]
+
+        resource = self.project.resource(resource_id)
+        if resource is None or resource.type != 'font':
+            self.log("Warning: text font resource not found: %s" % resource_id)
+            cache[resource_id] = None
+            return None
+        filepath = mi_assets.find_project_file(self.project.folder, resource.filename)
+        if not filepath:
+            self.log("Warning: text font file not found: %s" % resource.filename)
+            cache[resource_id] = None
+            return None
+        try:
+            font = bpy.data.fonts.load(filepath, check_existing=True)
+        except (RuntimeError, OSError, TypeError) as exc:
+            self.log("Warning: could not load text font '%s': %s" % (resource.filename, exc))
+            font = None
+        cache[resource_id] = font
+        return font
+
     def _build_text_variants(self, timeline, primary, collection):
-        """Represent stepped Mine-imator TEXT changes with switchable Blender text objects."""
+        """Represent stepped Mine-imator text and font changes with editable objects."""
         if timeline.type != 'text':
             return 0
 
         start, _end = self.project.frame_range()
-        default_values = timeline.values_at(start)
-        initial_body = str(default_values.get('TEXT') or timeline.text or timeline.name or '')
-        bodies = [initial_body]
-        for key in timeline.keyframes:
-            body = str(key.values.get('TEXT') or timeline.text or timeline.name or '')
-            if body not in bodies:
-                bodies.append(body)
-        if len(bodies) <= 1:
+        initial_values = timeline.values_at(start)
+        fallback_body = str(timeline.text or timeline.name or '')
+        initial_body = str(initial_values.get('TEXT') or fallback_body)
+        initial_font_id = initial_values.get('TEXT_FONT')
+        variants = []
+        seen = set()
+
+        def add_variant(values):
+            body = str(values.get('TEXT') or fallback_body)
+            font_id = values.get('TEXT_FONT')
+            key = (body, str(font_id) if font_id else None)
+            if key not in seen:
+                seen.add(key)
+                variants.append((body, font_id))
+        add_variant(initial_values)
+        for keyframe in timeline.keyframes:
+            add_variant(keyframe.values)
+
+        if len(variants) <= 1:
             primary.data.body = initial_body
+            font = self._text_font(initial_font_id)
+            if font is not None:
+                primary.data.font = font
             return 0
 
         # The original object remains the animated transform/parent anchor. Each
-        # actual string is a child object, because Blender cannot keyframe FONT.body.
+        # text/font combination is a child because Blender cannot keyframe the
+        # curve body or font datablock pointer as ordinary animated properties.
         primary.data.body = ''
-        variants = {}
-        for index, body in enumerate(bodies):
+        variant_objects = {}
+        for index, (body, font_id) in enumerate(variants):
             curve = bpy.data.curves.new("%s_Text_%02d" % (primary.name, index), 'FONT')
             curve.body = body
             curve.size = primary.data.size
             curve.align_x = primary.data.align_x
+            curve.align_y = primary.data.align_y
             curve.extrude = primary.data.extrude
+            curve.bevel_depth = primary.data.bevel_depth
+            curve.bevel_resolution = primary.data.bevel_resolution
+            curve.resolution_u = primary.data.resolution_u
+            font = self._text_font(font_id)
+            if font is not None:
+                curve.font = font
             variant = bpy.data.objects.new("%s_Text_%02d" % (primary.name, index), curve)
             collection.objects.link(variant)
             variant.parent = primary
@@ -1456,13 +1506,14 @@ class Importer:
             variant['mineimator_id'] = str(timeline.id)
             variant['mineimator_type'] = 'text_variant'
             variant['mi_text_variant'] = True
-            variants[body] = variant
+            variant_objects[(body, str(font_id) if font_id else None)] = variant
 
         switch_frames = {float(start)}
         switch_frames.update(
-            float(key.position) for key in timeline.keyframes if 'TEXT' in key.values
+            float(key.position) for key in timeline.keyframes
+            if 'TEXT' in key.values or 'TEXT_FONT' in key.values
         )
-        # Visibility inherited from any ancestor must also update the child text
+        # Visibility inherited from any ancestor must also update child text
         # objects: Blender does not automatically hide children with their parent.
         parent_id = timeline.parent
         visited = set()
@@ -1482,15 +1533,17 @@ class Importer:
             )
             state = evaluated.get(timeline.id)
             values = state.values if state is not None else timeline.values_at(source_frame)
-            active_body = str(values.get('TEXT') or timeline.text or timeline.name or '')
+            active_body = str(values.get('TEXT') or fallback_body)
+            active_font_id = values.get('TEXT_FONT')
+            active_key = (active_body, str(active_font_id) if active_font_id else None)
             visible = (
                 not timeline.hide
                 and state is not None
                 and (state.inherit.get('VISIBLE', 1) or 0) > 0
             )
             output_frame = self._output_frame(source_frame)
-            for body, variant in variants.items():
-                hidden = (body != active_body) or not visible
+            for key, variant in variant_objects.items():
+                hidden = (key != active_key) or not visible
                 variant.hide_viewport = hidden
                 variant.hide_render = hidden
                 variant.keyframe_insert(data_path='hide_viewport', frame=output_frame)
@@ -1500,7 +1553,7 @@ class Importer:
                         for point in curve.keyframe_points:
                             point.interpolation = 'CONSTANT'
                         curve.update()
-        return len(variants)
+        return len(variant_objects)
 
     def run(self, context, collection=None):
         proj = self.project
