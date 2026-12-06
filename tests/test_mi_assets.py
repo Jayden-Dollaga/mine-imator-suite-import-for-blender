@@ -48,7 +48,7 @@ class ProjectAssetResolutionTests(unittest.TestCase):
     def test_resolves_windows_style_relative_paths(self):
         expected = self.write("Textures/Character/Face.png")
         self.assertEqual(
-            pathlib.Path(self.resolve(r"Textures\\Character\\Face.png")),
+            pathlib.Path(self.resolve("Textures" + chr(92) + "Character" + chr(92) + "Face.png")),
             expected,
         )
 
