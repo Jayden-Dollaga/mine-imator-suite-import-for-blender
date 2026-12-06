@@ -1035,6 +1035,127 @@ class MIBRIDGE_PT_resources(Panel):
             layout.label(text="Minecraft resource version appears after import.", icon="INFO")
 
 
+CAMERA_PROPERTY_GROUPS = (
+    ("Camera size", None, (
+        "CAM_SIZE_USE_PROJECT", "CAM_WIDTH", "CAM_HEIGHT", "CAM_SIZE_KEEP_ASPECT_RATIO",
+    )),
+    ("Field of view", None, ("CAM_FOV",)),
+    ("Aperture settings", None, ("CAM_BLADE_AMOUNT", "CAM_BLADE_ANGLE")),
+    ("Light management", "CAM_LIGHT_MANAGEMENT", (
+        "CAM_TONEMAPPER", "CAM_EXPOSURE", "CAM_GAMMA",
+    )),
+    ("Rotate around point", "CAM_ROTATE", (
+        "CAM_ROTATE_ANGLE_XY", "CAM_ROTATE_ANGLE_Z", "CAM_ROTATE_DISTANCE",
+    )),
+    ("Camera shake", "CAM_SHAKE", (
+        "CAM_SHAKE_MODE", "CAM_SHAKE_STRENGTH_X", "CAM_SHAKE_STRENGTH_Y",
+        "CAM_SHAKE_STRENGTH_Z", "CAM_SHAKE_SPEED_X", "CAM_SHAKE_SPEED_Y",
+        "CAM_SHAKE_SPEED_Z",
+    )),
+    ("Depth of field", "CAM_DOF", (
+        "CAM_DOF_DEPTH", "CAM_DOF_RANGE", "CAM_DOF_FADE_SIZE", "CAM_DOF_BLUR_SIZE",
+        "CAM_DOF_BLUR_RATIO", "CAM_DOF_BIAS", "CAM_DOF_THRESHOLD", "CAM_DOF_GAIN",
+        "CAM_DOF_FRINGE", "CAM_DOF_FRINGE_ANGLE_RED", "CAM_DOF_FRINGE_ANGLE_GREEN",
+        "CAM_DOF_FRINGE_ANGLE_BLUE", "CAM_DOF_FRINGE_RED", "CAM_DOF_FRINGE_GREEN",
+        "CAM_DOF_FRINGE_BLUE",
+    )),
+    ("Bloom", "CAM_BLOOM", (
+        "CAM_BLOOM_THRESHOLD", "CAM_BLOOM_INTENSITY", "CAM_BLOOM_RADIUS",
+        "CAM_BLOOM_RATIO", "CAM_BLOOM_BLEND",
+    )),
+    ("Lens dirt", "CAM_LENS_DIRT", (
+        "CAM_LENS_DIRT_BLOOM", "CAM_LENS_DIRT_GLOW", "CAM_LENS_DIRT_RADIUS",
+        "CAM_LENS_DIRT_INTENSITY", "CAM_LENS_DIRT_POWER",
+    )),
+    ("Color correction", "CAM_COLOR_CORRECTION", (
+        "CAM_CONTRAST", "CAM_BRIGHTNESS", "CAM_SATURATION", "CAM_VIBRANCE",
+        "CAM_COLOR_BURN",
+    )),
+    ("Film grain", "CAM_GRAIN", (
+        "CAM_GRAIN_STRENGTH", "CAM_GRAIN_SATURATION", "CAM_GRAIN_SIZE",
+    )),
+    ("Vignette", "CAM_VIGNETTE", (
+        "CAM_VIGNETTE_RADIUS", "CAM_VIGNETTE_SOFTNESS", "CAM_VIGNETTE_STRENGTH",
+        "CAM_VIGNETTE_COLOR",
+    )),
+    ("Chromatic aberration", "CAM_CA", (
+        "CAM_CA_BLUR_AMOUNT", "CAM_CA_DISTORT_CHANNELS", "CAM_CA_RED_OFFSET",
+        "CAM_CA_GREEN_OFFSET", "CAM_CA_BLUE_OFFSET",
+    )),
+    ("Distort", "CAM_DISTORT", (
+        "CAM_DISTORT_REPEAT", "CAM_DISTORT_ZOOM_AMOUNT", "CAM_DISTORT_AMOUNT",
+    )),
+)
+
+CAMERA_PROPERTY_LABELS = {
+    "CAM_SIZE_USE_PROJECT": "Use project settings",
+    "CAM_SIZE_KEEP_ASPECT_RATIO": "Keep aspect ratio",
+    "CAM_WIDTH": "Width",
+    "CAM_HEIGHT": "Height",
+    "CAM_FOV": "Field of view",
+    "CAM_BLADE_AMOUNT": "Blade amount",
+    "CAM_BLADE_ANGLE": "Blade angle",
+    "CAM_TONEMAPPER": "Tonemapper",
+    "CAM_EXPOSURE": "Exposure",
+    "CAM_GAMMA": "Gamma",
+    "CAM_ROTATE_ANGLE_XY": "XY angle",
+    "CAM_ROTATE_ANGLE_Z": "Z angle",
+    "CAM_ROTATE_DISTANCE": "Distance",
+    "CAM_SHAKE_MODE": "Mode (0 rotational / 1 positional)",
+    "CAM_SHAKE_STRENGTH_X": "Strength X",
+    "CAM_SHAKE_STRENGTH_Y": "Strength Y",
+    "CAM_SHAKE_STRENGTH_Z": "Strength Z",
+    "CAM_SHAKE_SPEED_X": "Speed X",
+    "CAM_SHAKE_SPEED_Y": "Speed Y",
+    "CAM_SHAKE_SPEED_Z": "Speed Z",
+    "CAM_DOF_DEPTH": "Depth",
+    "CAM_DOF_RANGE": "Range",
+    "CAM_DOF_FADE_SIZE": "Fade size",
+    "CAM_DOF_BLUR_SIZE": "Blur size",
+    "CAM_DOF_BLUR_RATIO": "Blur ratio",
+    "CAM_DOF_BIAS": "Bias",
+    "CAM_DOF_THRESHOLD": "Threshold",
+    "CAM_DOF_GAIN": "Gain",
+    "CAM_DOF_FRINGE": "Fringe",
+    "CAM_DOF_FRINGE_ANGLE_RED": "Red angle",
+    "CAM_DOF_FRINGE_ANGLE_GREEN": "Green angle",
+    "CAM_DOF_FRINGE_ANGLE_BLUE": "Blue angle",
+    "CAM_DOF_FRINGE_RED": "Red offset",
+    "CAM_DOF_FRINGE_GREEN": "Green offset",
+    "CAM_DOF_FRINGE_BLUE": "Blue offset",
+    "CAM_BLOOM_THRESHOLD": "Threshold",
+    "CAM_BLOOM_INTENSITY": "Intensity",
+    "CAM_BLOOM_RADIUS": "Radius",
+    "CAM_BLOOM_RATIO": "Ratio",
+    "CAM_BLOOM_BLEND": "Blend color",
+    "CAM_LENS_DIRT_BLOOM": "Affected by bloom",
+    "CAM_LENS_DIRT_GLOW": "Affected by glow",
+    "CAM_LENS_DIRT_RADIUS": "Radius",
+    "CAM_LENS_DIRT_INTENSITY": "Intensity",
+    "CAM_LENS_DIRT_POWER": "Power",
+    "CAM_CONTRAST": "Contrast",
+    "CAM_BRIGHTNESS": "Brightness",
+    "CAM_SATURATION": "Saturation",
+    "CAM_VIBRANCE": "Vibrance",
+    "CAM_COLOR_BURN": "Color burn",
+    "CAM_GRAIN_STRENGTH": "Strength",
+    "CAM_GRAIN_SATURATION": "Saturation",
+    "CAM_GRAIN_SIZE": "Size",
+    "CAM_VIGNETTE_RADIUS": "Radius",
+    "CAM_VIGNETTE_SOFTNESS": "Softness",
+    "CAM_VIGNETTE_STRENGTH": "Strength",
+    "CAM_VIGNETTE_COLOR": "Color",
+    "CAM_CA_BLUR_AMOUNT": "Blur amount",
+    "CAM_CA_DISTORT_CHANNELS": "Distort channels",
+    "CAM_CA_RED_OFFSET": "Red offset",
+    "CAM_CA_GREEN_OFFSET": "Green offset",
+    "CAM_CA_BLUE_OFFSET": "Blue offset",
+    "CAM_DISTORT_REPEAT": "Repeat",
+    "CAM_DISTORT_ZOOM_AMOUNT": "Zoom amount",
+    "CAM_DISTORT_AMOUNT": "Amount",
+}
+
+
 class MIBRIDGE_PT_camera(Panel):
     bl_label = "Camera"
     bl_idname = "MIBRIDGE_PT_camera"
@@ -1051,33 +1172,39 @@ class MIBRIDGE_PT_camera(Panel):
         camera = context.active_object.data
         layout = self.layout
         layout.label(text=camera.name, icon="CAMERA_DATA")
-        layout.prop(camera, "lens", text="Focal length")
-        layout.prop(camera, "dof.use_dof", text="Depth of field")
-        if camera.dof.use_dof:
-            layout.prop(camera.dof, "focus_distance")
-            layout.prop(camera.dof, "aperture_fstop")
-        layout.separator()
-        layout.label(text="Mine-imator camera effects", icon="SHADERFX")
-        effect_labels = (
-            ("mi_cam_bloom", "Bloom"),
-            ("mi_cam_grain", "Grain"),
-            ("mi_cam_vignette", "Vignette"),
-            ("mi_cam_rotate_around_point", "Rotate around point"),
-            ("mi_cam_light_management", "Light management"),
-            ("mi_cam_ca", "Chromatic aberration"),
-            ("mi_cam_distort", "Lens distortion"),
-            ("mi_cam_color_correction", "Color correction"),
-            ("mi_cam_tonemapper", "Tonemapper"),
-            ("mi_cam_lens_dirt", "Lens dirt"),
-        )
-        found = False
-        for key, label in effect_labels:
-            if key in camera:
-                layout.prop(camera, f'["{key}"]', text=label)
-                found = True
-        if not found:
+        if not camera.get("mi_source_timeline_id"):
             layout.label(text="Select a camera imported from a Mine-imator project.", icon="INFO")
-        layout.label(text="Effect controls are stored per camera; compositor parity is approximate.", icon="INFO")
+            return
+
+        layout.label(text="Mine-imator camera properties", icon="CAMERA_DATA")
+        layout.label(text=str(camera.get("mi_source_timeline_name", "Camera")))
+        for title, enabled_key, property_keys in CAMERA_PROPERTY_GROUPS:
+            box = layout.box()
+            row = box.row(align=True)
+            row.label(text=title)
+            enabled_property = "mi_cam_" + enabled_key if enabled_key else None
+            if enabled_property and enabled_property in camera:
+                row.prop(camera, f'["{enabled_property}"]', text="")
+                expanded = bool(camera.get(enabled_property, False))
+            else:
+                expanded = True
+
+            if not expanded:
+                continue
+            for source_key in property_keys:
+                property_name = "mi_cam_" + source_key
+                if property_name not in camera:
+                    continue
+                label = CAMERA_PROPERTY_LABELS.get(
+                    source_key, source_key.removeprefix("CAM_").replace("_", " ").title()
+                )
+                box.prop(camera, f'["{property_name}"]', text=label)
+
+        if "mi_cam_CAM_LENS_DIRT" in camera and camera.get("mi_cam_CAM_LENS_DIRT"):
+            layout.label(text="Lens dirt texture reference is retained in the source timeline; texture relinking is not yet exposed.", icon="INFO")
+        layout.separator()
+        layout.label(text="Source values are stored on this camera and keyframed on import.", icon="KEYFRAME")
+        layout.label(text="Blender render effects are not yet a pixel-identical Mine-imator match.", icon="INFO")
 
 
 def _menu_import(self, _context):
