@@ -61,6 +61,17 @@ class SourceTrackTests(unittest.TestCase):
         self.assertAlmostEqual(first.ease_out_x, 0.2)
         self.assertAlmostEqual(first.ease_out_y, 0.9)
 
+    def test_source_track_keeps_fractional_keyframe_positions(self):
+        timeline = FakeTimeline()
+        timeline.keyframes = [
+            FakeKeyframe(0.25, {"POS_X": 1.0}),
+            FakeKeyframe(2.75, {"POS_X": 5.0}),
+        ]
+        project = type("FractionalProject", (), {"order": [timeline]})()
+        track = next(t for t in mi_animation.extract_source_tracks(project)
+                     if t.property_name == "POS_X")
+        self.assertEqual([key.frame for key in track.keys], [0.25, 2.75])
+
     def test_interpolation_metadata_is_not_emitted_as_property_tracks(self):
         tracks = mi_animation.extract_source_tracks(FakeProject())
         names = {t.property_name for t in tracks}
