@@ -225,12 +225,17 @@ def blender_interpolation(transition):
     return "LINEAR", "AUTO"
 
 
-def baked_interpolation(transition):
-    """Interpolation for evaluator-baked samples.
+def baked_interpolation(transition, authored_key=True):
+    """Choose interpolation for an evaluator-baked sample.
 
-    The source evaluator has already applied all continuous easing. Linear
-    segments preserve the sampled path, while Mine-imator's instant transition
-    must remain a hold until the next source keyframe.
+    Only an authored key owns its outgoing transition. Intermediate evaluator
+    samples already contain the evaluated source motion and must remain linear;
+    applying CONSTANT to every sample in an instant segment turns inherited or
+    otherwise changing motion into a frame-by-frame staircase.
     """
     from .mi_data import normalize_transition
-    return "CONSTANT" if normalize_transition(transition) == "instant" else "LINEAR"
+    return (
+        "CONSTANT"
+        if authored_key and normalize_transition(transition) == "instant"
+        else "LINEAR"
+    )
