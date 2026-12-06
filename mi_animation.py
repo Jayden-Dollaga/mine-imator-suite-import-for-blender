@@ -83,6 +83,55 @@ def extract_source_tracks(project):
     return tuple(tracks)
 
 
+
+def keyframe_at(timeline, frame, tolerance=1e-5):
+    """Find an authored key at a frame, tolerating frame-rate round-trip noise.
+
+    Blender frame coordinates can be fractional. Converting an authored output
+    frame back to source time may produce e.g. 333.9999999997 instead of 334.
+    Treat a sufficiently close coordinate as the authored key itself rather
+    than accidentally selecting the preceding key.
+    """
+    from bisect import bisect_left
+
+    keyframes = getattr(timeline, "keyframes", ()) if timeline is not None else ()
+    ordered = sorted(keyframes, key=lambda key: float(key.position))
+    positions = [float(key.position) for key in ordered]
+    target = float(frame)
+    index = bisect_left(positions, target)
+    candidates = []
+    if index < len(ordered):
+        candidates.append(index)
+    if index > 0:
+        candidates.append(index - 1)
+    if not candidates:
+        return None
+    nearest = min(candidates, key=lambda item: abs(positions[item] - target))
+    return ordered[nearest] if abs(positions[nearest] - target) <= tolerance else None
+
+
+def outgoing_transition_at(timeline, frame, tolerance=1e-5):
+    """Return the transition leaving the authored key at or before frame.
+
+    Snap to a nearby authored key first so floating-point frame conversion
+    cannot make a key inherit the transition from its predecessor.
+    """
+    from bisect import bisect_right
+
+    keyframes = getattr(timeline, "keyframes", ()) if timeline is not None else ()
+    if not keyframes:
+        return "linear"
+    ordered = sorted(keyframes, key=lambda key: float(key.position))
+    exact = keyframe_at(timeline, frame, tolerance=tolerance)
+    if exact is not None:
+        return exact.values.get("TRANSITION", "linear")
+    positions = [float(key.position) for key in ordered]
+    index = bisect_right(positions, float(frame)) - 1
+    if index < 0:
+        return "linear"
+    return ordered[index].values.get("TRANSITION", "linear")
+
+
 def timeline_tracks(project, timeline_id):
     """Return all authored property tracks for one timeline."""
     target = str(timeline_id)
