@@ -1286,12 +1286,21 @@ class Importer:
             timeline = self.project.timelines.get(tid)
             if timeline is None or getattr(obj, 'type', None) != 'MESH':
                 continue
-            if len(timeline.keyframes) < 2:
-                continue
-            if not any(
-                len({repr(key.values.get(prop)) for key in timeline.keyframes}) > 1
+            # Material state is inherited, so a parent model/folder can animate
+            # the surface of child meshes without the child owning any keyframes.
+            chain = []
+            current = timeline
+            visited = set()
+            while current is not None and current.id not in visited:
+                visited.add(current.id)
+                chain.append(current)
+                current = self.project.timelines.get(current.parent) if current.parent else None
+            has_material_animation = any(
+                len({repr(key.values.get(prop)) for key in source.keyframes}) > 1
+                for source in chain if len(source.keyframes) > 1
                 for prop in animated_properties
-            ):
+            )
+            if not has_material_animation:
                 continue
             private_materials = []
             for slot_index, material in enumerate(obj.data.materials):
