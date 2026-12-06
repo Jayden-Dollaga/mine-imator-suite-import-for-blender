@@ -104,8 +104,70 @@ def _action_fcurves(action, animation_data):
                 yield from getattr(channelbag, "fcurves", ())
 
 
+def _retime_sequencer_audio(scene, origin: float, factor: float, new_fps: int) -> int:
+    """Retiming imported sound strips with the scene, including trims and pitch keys."""
+    editor = getattr(scene, "sequence_editor", None)
+    if editor is None:
+        return 0
+
+    strips = getattr(editor, "strips_all", None)
+    if strips is None:
+        strips = getattr(editor, "sequences_all", None)
+    if strips is None:
+        strips = getattr(editor, "strips", None)
+    if strips is None:
+        strips = getattr(editor, "sequences", ())
+
+    changed = 0
+    for strip in list(strips):
+        if getattr(strip, "type", None) != "SOUND":
+            continue
+        if strip.get("mine_imator_timeline_id") is None:
+            continue
+
+        # Move the source content position in timeline space. Handle offsets
+        # are frame-based too, so scale them to preserve trims in seconds.
+        start_attr = "content_start" if hasattr(strip, "content_start") else "frame_start"
+        try:
+            start = float(getattr(strip, start_attr))
+            setattr(strip, start_attr, origin + (start - origin) * factor)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
+
+        for modern, legacy in (
+            ("left_handle_offset", "frame_offset_start"),
+            ("right_handle_offset", "frame_offset_end"),
+        ):
+            attr = modern if hasattr(strip, modern) else legacy
+            try:
+                old_offset = float(getattr(strip, attr))
+                if modern == "left_handle_offset":
+                    seconds = float(strip.get("mine_imator_source_start_seconds", 0.0) or 0.0)
+                    new_offset = seconds * new_fps
+                else:
+                    seconds = max(0.0, -float(strip.get("mine_imator_source_end_offset_seconds", 0.0) or 0.0))
+                    new_offset = seconds * new_fps
+                # Metadata gives a stable seconds-based value, avoiding
+                # cumulative rounding when the user changes FPS repeatedly.
+                setattr(strip, attr, new_offset if seconds else old_offset * factor)
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                pass
+
+        # Pitch is represented by Sequencer retiming keys in Blender 5.x.
+        # Their timeline coordinates must stretch with the strip, while the
+        # source-to-timeline ratio (and therefore pitch) remains unchanged.
+        for key in getattr(strip, "retiming_keys", ()):
+            try:
+                key.timeline_frame = round(origin + (float(key.timeline_frame) - origin) * factor)
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                continue
+        changed += 1
+
+    return changed
+
+
 def _retime_scene_animation(scene, old_fps: int, new_fps: int) -> int:
-    """Stretch imported animation in frame space while preserving elapsed seconds."""
+    """Stretch imported animation and audio in frame space, preserving elapsed seconds."""
     if old_fps <= 0 or new_fps <= 0 or old_fps == new_fps:
         return 0
 
@@ -143,7 +205,8 @@ def _retime_scene_animation(scene, old_fps: int, new_fps: int) -> int:
     scene.frame_start = round(origin + (scene.frame_start - origin) * factor)
     scene.frame_end = round(origin + (scene.frame_end - origin) * factor)
     scene.frame_set(round(origin + (scene.frame_current - origin) * factor))
-    return changed
+    audio_changed = _retime_sequencer_audio(scene, origin, factor, new_fps)
+    return changed + audio_changed
 
 
 def _output_fps_update(self, context) -> None:
