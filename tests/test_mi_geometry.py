@@ -47,6 +47,52 @@ class ModelFileLoadingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no parts array"):
             mi_geometry.ModelFile.load_file(path)
 
+
+    def test_preserves_non_square_root_texture_dimensions(self):
+        model = mi_geometry.ModelFile({
+            "name": "Wide",
+            "texture_size": [128, 64],
+            "parts": [{"name": "Body", "shapes": [{
+                "type": "block", "from": [0, 0, 0], "to": [16, 16, 16]
+            }]}],
+        }, "file", None)
+        self.assertEqual(model.texture_size, (128.0, 64.0))
+        self.assertEqual(model.parts[0].texture_size, (128.0, 64.0))
+        self.assertEqual(model.parts[0].shapes[0].texture_size, (128.0, 64.0))
+
+    def test_preserves_part_and_shape_texture_size_overrides(self):
+        model = mi_geometry.ModelFile({
+            "name": "Mixed",
+            "texture_size": [128, 64],
+            "parts": [{
+                "name": "Body",
+                "texture_size": [32, 16],
+                "shapes": [{
+                    "type": "block", "from": [0, 0, 0], "to": [8, 8, 8],
+                    "texture_size": [16, 8]
+                }]
+            }],
+        }, "file", None)
+        part = model.parts[0]
+        self.assertEqual(part.texture_size, (32.0, 16.0))
+        self.assertEqual(part.shapes[0].texture_size, (16.0, 8.0))
+
+    def test_invalid_texture_dimensions_fall_back_to_inherited_size(self):
+        model = mi_geometry.ModelFile({
+            "name": "Fallback",
+            "texture_size": [128, 64],
+            "parts": [{
+                "name": "Body",
+                "texture_size": [0, float("nan")],
+                "shapes": [{
+                    "type": "block", "from": [0, 0, 0], "to": [8, 8, 8],
+                    "texture_size": [-1, 0]
+                }]
+            }],
+        }, "file", None)
+        self.assertEqual(model.parts[0].texture_size, (128.0, 64.0))
+        self.assertEqual(model.parts[0].shapes[0].texture_size, (128.0, 64.0))
+
     def test_skips_malformed_part_entries_without_aborting_model(self):
         path = self._write(
             '{"name":"Example","parts":[null,17,{"name":"Body"}]}'
