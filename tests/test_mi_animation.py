@@ -89,6 +89,7 @@ class SourceTrackTests(unittest.TestCase):
     def test_baked_instant_transition_is_constant(self):
         self.assertEqual(mi_animation.baked_interpolation("instant"), "CONSTANT")
         self.assertEqual(mi_animation.baked_interpolation("eTransitionInstant"), "CONSTANT")
+        self.assertEqual(mi_animation.baked_interpolation("instant", authored_key=False), "LINEAR")
         self.assertEqual(mi_animation.baked_interpolation("linear"), "LINEAR")
         self.assertEqual(mi_animation.baked_interpolation("easeInOutQuad"), "LINEAR")
         self.assertEqual(mi_animation.baked_interpolation("Bezier"), "LINEAR")
