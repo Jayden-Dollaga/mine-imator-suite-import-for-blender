@@ -464,6 +464,23 @@ def _popup(context: bpy.types.Context, title: str, lines: list[str], icon: str =
     context.window_manager.popup_menu(draw, title=title, icon=icon)
 
 
+def _write_error_report(path: str, exc: BaseException) -> bpy.types.Text:
+    """Persist the full import traceback in Blender's Text datablocks."""
+    name = core.unique_name("Mine-imator Bridge Error", bpy.data.texts.keys())
+    text = bpy.data.texts.new(name)
+    details = traceback.format_exc()
+    text.write(
+        "Mine-imator Bridge - IMPORT ERROR\\n"
+        f"Bridge version: {core.ADDON_VERSION}\\n"
+        f"Source: {path}\\n"
+        f"Error: {type(exc).__name__}: {exc}\\n\\n"
+        "Full traceback:\\n"
+        f"{details if details.strip() else type(exc).__name__ + ': ' + str(exc)}"
+    )
+    print("[Mine-imator Bridge] Import failed. Full traceback saved to Blender Text Editor: " + name)
+    return text
+
+
 class MIBRIDGE_OT_preflight(Operator):
     bl_idname = "mibridge.preflight"
     bl_label = "Preflight Mine-imator Project"
@@ -518,9 +535,13 @@ class MIBRIDGE_OT_import_scene(Operator):
         try:
             report = _import_one(context, settings.project_path)
         except Exception as exc:
+            error_text = _write_error_report(settings.project_path, exc)
             traceback.print_exc()
             self.report({"ERROR"}, str(exc))
-            _popup(context, "Mine-imator import failed", [str(exc), "See Blender's system console for details."], "ERROR")
+            _popup(context, "Mine-imator import failed", [
+                str(exc),
+                f"Full traceback saved in Text Editor > {error_text.name}",
+            ], "ERROR")
             return {"CANCELLED"}
         summary = _import_summary(settings, report)
         _popup(context, "Mine-imator import complete", summary, "CHECKMARK")
@@ -592,8 +613,10 @@ class MIBRIDGE_OT_import_file(Operator, ImportHelper):
             try:
                 last = _import_one(context, path)
             except Exception as exc:
+                error_text = _write_error_report(path, exc)
                 traceback.print_exc()
                 self.report({"ERROR"}, f"{os.path.basename(path)}: {exc}")
+                print(f"[Mine-imator Bridge] Open Text Editor > {error_text.name} for the full traceback.")
                 continue
             done += 1
             self.report({"INFO"}, f"{os.path.basename(path)}: created {last.collection_name}")
