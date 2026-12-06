@@ -102,6 +102,24 @@ class TransitionNormalizationTests(unittest.TestCase):
         self.assertEqual(middle["TEXTURE_OBJ"], "texture_a")
         self.assertAlmostEqual(middle["RGB_MUL"][0], 0.5, places=7)
 
+    def test_shamer_style_consecutive_instant_keys_hold_until_exact_next_frame(self):
+        # Mirrors the one-frame instant-movement sequence in Shamer Animation.
+        timeline = mi_data.Timeline({
+            "id": "shamer-instant-sequence",
+            "type": "text",
+            "keyframes": {
+                "333": {"POS_Z": 6.14491, "TRANSITION": "instant"},
+                "334": {"POS_Z": 4.91207, "TRANSITION": "instant"},
+                "335": {"POS_Z": 3.66895, "TRANSITION": "instant"},
+                "336": {"POS_Z": 2.45127, "TRANSITION": "instant"},
+            },
+        }, 34)
+        self.assertAlmostEqual(timeline.values_at(333.5)["POS_Z"], 6.14491)
+        self.assertAlmostEqual(timeline.values_at(333.999999)["POS_Z"], 6.14491)
+        self.assertAlmostEqual(timeline.values_at(334.0)["POS_Z"], 4.91207)
+        self.assertAlmostEqual(timeline.values_at(334.5)["POS_Z"], 4.91207)
+        self.assertAlmostEqual(timeline.values_at(335.0)["POS_Z"], 3.66895)
+
     def test_bezier_endpoints(self):
         self.assertEqual(mi_data.ease_bezier(0.0, 1.0, 0.0, 0.0, 1.0), 0.0)
         self.assertEqual(mi_data.ease_bezier(1.0, 1.0, 0.0, 0.0, 1.0), 1.0)
