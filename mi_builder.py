@@ -1278,6 +1278,65 @@ class Importer:
                  (created, track_count))
         return created
 
+    def _build_text_variants(self, timeline, primary, collection):
+        """Represent stepped Mine-imator TEXT changes with switchable Blender text objects."""
+        if timeline.type != 'text':
+            return 0
+
+        start, end = self.project.frame_range()
+        default_values = timeline.values_at(start)
+        initial_body = str(default_values.get('TEXT') or timeline.text or timeline.name or '')
+        bodies = [initial_body]
+        for key in timeline.keyframes:
+            body = str(key.values.get('TEXT') or timeline.text or timeline.name or '')
+            if body not in bodies:
+                bodies.append(body)
+        if len(bodies) <= 1:
+            primary.data.body = initial_body
+            return 0
+
+        variants = {initial_body: primary}
+        primary.data.body = initial_body
+        for index, body in enumerate(bodies[1:], 1):
+            curve = bpy.data.curves.new("%s_Text_%02d" % (primary.name, index), 'FONT')
+            curve.body = body
+            curve.size = primary.data.size
+            curve.align_x = primary.data.align_x
+            curve.extrude = primary.data.extrude
+            variant = bpy.data.objects.new("%s_Text_%02d" % (primary.name, index), curve)
+            collection.objects.link(variant)
+            variant.parent = primary
+            variant.matrix_parent_inverse = Matrix.Identity(4)
+            variant.matrix_basis = Matrix.Identity(4)
+            variant['mineimator_id'] = str(timeline.id)
+            variant['mineimator_type'] = 'text_variant'
+            variant['mi_text_variant'] = True
+            variants[body] = variant
+
+        # Text is a step property in Mine-imator. Key all variants at each authored
+        # TEXT change so Blender switches the visible object instead of interpolating.
+        switch_frames = {float(start)}
+        switch_frames.update(
+            float(key.position) for key in timeline.keyframes
+            if 'TEXT' in key.values
+        )
+        for source_frame in sorted(switch_frames):
+            values = timeline.values_at(source_frame)
+            active_body = str(values.get('TEXT') or timeline.text or timeline.name or '')
+            output_frame = self._output_frame(source_frame)
+            for body, variant in variants.items():
+                hidden = body != active_body
+                variant.hide_viewport = hidden
+                variant.hide_render = hidden
+                variant.keyframe_insert(data_path='hide_viewport', frame=output_frame)
+                variant.keyframe_insert(data_path='hide_render', frame=output_frame)
+                for curve in Importer._action_fcurves(variant):
+                    if curve.data_path in {'hide_viewport', 'hide_render'}:
+                        for point in curve.keyframe_points:
+                            point.interpolation = 'CONSTANT'
+                        curve.update()
+        return len(variants) - 1
+
     def run(self, context, collection=None):
         proj = self.project
         opt = self.opt
@@ -1523,6 +1582,11 @@ class Importer:
             obj['mineimator_type'] = tl.type
             self.apply_visibility(obj, tl, visible)
             self.objects[tl.id] = obj
+            if tl.type == 'text':
+                text_variants = self._build_text_variants(tl, obj, coll)
+                if text_variants:
+                    self.log("Text animation: %d stepped text variants imported for '%s'" %
+                             (text_variants + 1, tl.name or tl.id))
             self.base_world[tl.id] = Wd
             created += 1
             self.stats[tl.type] = self.stats.get(tl.type, 0) + 1
