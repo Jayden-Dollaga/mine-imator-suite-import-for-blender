@@ -2351,6 +2351,54 @@ class Importer:
             camera_data.keyframe_insert(data_path="dof.focus_distance", frame=frame)
 
     @staticmethod
+    def _store_camera_source_values(camera_data, values, frame=None, force=False):
+        """Preserve Mine-imator's complete CAM_* timeline state as editable, keyframed camera properties."""
+        for source_key, raw_value in values.items():
+            if not source_key.startswith("CAM_") or raw_value is None:
+                continue
+            if isinstance(raw_value, bool):
+                value = bool(raw_value)
+            elif isinstance(raw_value, (int, float)):
+                value = float(raw_value)
+                if not math.isfinite(value):
+                    continue
+                if source_key in {"CAM_BLADE_AMOUNT", "CAM_WIDTH", "CAM_HEIGHT"}:
+                    value = int(value)
+            elif isinstance(raw_value, (tuple, list)) and len(raw_value) in (3, 4):
+                try:
+                    value = tuple(float(component) for component in raw_value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not all(math.isfinite(component) for component in value):
+                    continue
+            elif isinstance(raw_value, str):
+                value = raw_value
+            else:
+                continue
+
+            property_name = "mi_cam_" + source_key
+            previous = camera_data.get(property_name)
+            changed = previous is None or previous != value
+            if changed:
+                camera_data[property_name] = value
+                try:
+                    ui = camera_data.id_properties_ui(property_name)
+                    if isinstance(value, bool):
+                        ui.update(default=value, description="Mine-imator " + source_key)
+                    elif isinstance(value, (int, float)):
+                        ui.update(default=value, description="Mine-imator " + source_key)
+                    elif isinstance(value, tuple) and len(value) in (3, 4):
+                        ui.update(default=value, subtype="COLOR", min=0.0, max=1.0,
+                                  description="Mine-imator " + source_key)
+                except (AttributeError, TypeError, ValueError):
+                    pass
+
+            if frame is not None and (changed or force):
+                camera_data.keyframe_insert(
+                    data_path='["%s"]' % property_name, frame=frame
+                )
+
+    @staticmethod
     def _camera_lens_from_fov(camera_data, fov):
         """Convert Mine-imator's vertical field of view (degrees) to Blender lens."""
         fov = math.radians(float(fov if fov is not None else 45.0))
@@ -2594,6 +2642,13 @@ class Importer:
             self._set_native_interpolation(obj, timeline)
             if timeline.type == "camera" and getattr(obj, "type", None) == "CAMERA":
                 camera_data = obj.data
+                camera_data["mi_source_timeline_id"] = str(timeline.id)
+                camera_data["mi_source_timeline_name"] = str(timeline.name or "Camera")
+                for frame in sorted(own_frames):
+                    self._store_camera_source_values(
+                        camera_data, frame_states[frame][timeline.id].values,
+                        frame=self._output_frame(frame), force=True
+                    )
                 for frame in sorted(own_frames):
                     values = frame_states[frame][timeline.id].values
                     camera_data.lens = self._camera_lens_from_fov(
@@ -2744,6 +2799,16 @@ class Importer:
                 obj.scale = sca
                 if tl.type == "camera" and getattr(obj, "type", None) == "CAMERA":
                     camera_data = obj.data
+                    camera_data["mi_source_timeline_id"] = str(tl.id)
+                    camera_data["mi_source_timeline_name"] = str(tl.name or "Camera")
+                    camera_authored_key = any(
+                        abs(source_frame - key_frame) < 1e-5
+                        for key_frame in tl.keyframe_positions()
+                    )
+                    self._store_camera_source_values(
+                        camera_data, states[tid].values, frame=f,
+                        force=camera_authored_key or f == frames[-1]
+                    )
                     lens = self._camera_lens_from_fov(
                         camera_data, states[tid].values.get("CAM_FOV", 45.0)
                     )
