@@ -1430,6 +1430,178 @@ class Importer:
         self.log("Animated PBR materials: %d object timelines, %d private material datablocks" %
                  (len(node_targets), sum(len(items) for items in node_targets.values())))
 
+    def _animate_texture_maps(self, scene):
+        """Switch project-owned base, material and normal images on authored keyframes."""
+        targets = getattr(self, 'material_animation_targets', {})
+        if not targets:
+            return
+
+        start, end = self.project.frame_range()
+        source_samples = {
+            float(frame) for frame in range(math.floor(start), math.ceil(end) + 1)
+            if start <= frame <= end
+        }
+        source_samples.update((float(start), float(end)))
+        for source_timeline in self.project.order:
+            source_samples.update(float(key.position) for key in source_timeline.keyframes)
+        source_samples = sorted(source_samples)
+
+        state_cache = {}
+        for source_frame in source_samples:
+            state_cache[source_frame] = mi_data.evaluate(
+                self.project, source_frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, 'no_scale', ()),
+            )
+
+        property_for_role = {
+            'base': 'TEXTURE_OBJ',
+            'material': 'TEXTURE_MATERIAL_OBJ',
+            'normal': 'TEXTURE_NORMAL_OBJ',
+        }
+        resolved_refs = {}
+        animated_count = 0
+        current_frame = scene.frame_current
+        current_subframe = scene.frame_subframe
+
+        def resolve_path(resource_id):
+            if not resource_id or str(resource_id).lower() == 'none':
+                return None
+            key = str(resource_id)
+            if key not in resolved_refs:
+                ref = self.res_texref(key)
+                resolved_refs[key] = ref[1] if ref else None
+            return resolved_refs[key]
+
+        for timeline_id, materials in targets.items():
+            timeline = self.project.timelines.get(timeline_id)
+            if timeline is None:
+                continue
+            for material in materials:
+                tree = getattr(material, 'node_tree', None)
+                if tree is None:
+                    continue
+                for role, property_name in property_for_role.items():
+                    image_node = next((
+                        node for node in tree.nodes
+                        if node.type == 'TEX_IMAGE' and node.get('mi_texture_role') == role
+                        and node.image is not None
+                    ), None)
+                    if image_node is None:
+                        continue
+
+                    initial_path = image_node.get('mi_texture_ref_path') or image_node.image.filepath
+                    if not initial_path:
+                        continue
+                    initial_path = os.path.abspath(bpy.path.abspath(initial_path))
+                    frame_paths = {}
+                    candidate_paths = [initial_path]
+                    for source_frame in source_samples:
+                        state = state_cache[source_frame].get(timeline_id)
+                        if state is None:
+                            continue
+                        resource_id = state.inherit.get(property_name)
+                        selected_path = resolve_path(resource_id) or initial_path
+                        if not os.path.isfile(selected_path):
+                            selected_path = initial_path
+                        selected_path = os.path.abspath(selected_path)
+                        frame_paths[source_frame] = selected_path
+                        if selected_path not in candidate_paths:
+                            candidate_paths.append(selected_path)
+
+                    if len(candidate_paths) <= 1:
+                        continue
+
+                    # Keep the original node as candidate zero. Additional images
+                    # are real project files, not generated or substituted textures.
+                    image_nodes = [image_node]
+                    for candidate_path in candidate_paths[1:]:
+                        image = self.textures.image(('file', candidate_path))
+                        if image is None:
+                            image_nodes.append(None)
+                            continue
+                        if role in ('material', 'normal'):
+                            image = image.copy()
+                            image.name = image.name + ('_MI_MaterialAnimated' if role == 'material'
+                                                       else '_MI_NormalAnimated')
+                            try:
+                                image.colorspace_settings.name = 'Non-Color'
+                            except (AttributeError, TypeError):
+                                pass
+                        node = tree.nodes.new('ShaderNodeTexImage')
+                        node.image = image
+                        node.interpolation = image_node.interpolation
+                        node.extension = image_node.extension
+                        node.location = (
+                            image_node.location.x,
+                            image_node.location.y - 260 * len(image_nodes),
+                        )
+                        node['mi_texture_role'] = role
+                        node['mi_texture_ref_path'] = candidate_path
+                        image_nodes.append(node)
+
+                    def build_selector(output_name, data_type, input_suffix, result_suffix):
+                        original_output = image_node.outputs.get(output_name)
+                        if original_output is None or not original_output.is_linked:
+                            return
+                        destinations = [link.to_socket for link in list(original_output.links)]
+                        current_output = original_output
+                        factors = []
+                        for candidate_index, candidate_node in enumerate(image_nodes[1:], 1):
+                            if candidate_node is None:
+                                continue
+                            mix_node = tree.nodes.new('ShaderNodeMix')
+                            mix_node.data_type = data_type
+                            mix_node.blend_type = 'MIX'
+                            mix_node.location = (
+                                image_node.location.x + 240 * candidate_index,
+                                image_node.location.y - 220 * candidate_index,
+                            )
+                            factor = _find_socket(mix_node.inputs, 'Factor_Float')
+                            socket_a = _find_socket(mix_node.inputs, 'A_' + input_suffix)
+                            socket_b = _find_socket(mix_node.inputs, 'B_' + input_suffix)
+                            result = _find_socket(mix_node.outputs, 'Result_' + result_suffix)
+                            if factor is None or socket_a is None or socket_b is None or result is None:
+                                tree.nodes.remove(mix_node)
+                                continue
+                            tree.links.new(current_output, socket_a)
+                            tree.links.new(candidate_node.outputs[output_name], socket_b)
+                            current_output = result
+                            factors.append((candidate_index, factor))
+                        if not factors:
+                            return
+                        for destination in destinations:
+                            for link in list(destination.links):
+                                if link.from_socket == original_output:
+                                    tree.links.remove(link)
+                            tree.links.new(current_output, destination)
+                        for source_frame, selected_path in frame_paths.items():
+                            selected_index = candidate_paths.index(selected_path)
+                            output_frame = self._output_frame(source_frame)
+                            for candidate_index, factor in factors:
+                                factor.default_value = 1.0 if selected_index == candidate_index else 0.0
+                                tree.keyframe_insert(
+                                    data_path=factor.path_from_id('default_value'),
+                                    frame=output_frame,
+                                )
+
+                    if role == 'base':
+                        build_selector('Color', 'RGBA', 'Color', 'Color')
+                        build_selector('Alpha', 'FLOAT', 'Float', 'Float')
+                    else:
+                        build_selector('Color', 'RGBA', 'Color', 'Color')
+                    animated_count += 1
+
+                for curve in Importer._action_fcurves(tree):
+                    if 'nodes[' in curve.data_path and 'Factor_Float' in curve.data_path:
+                        for point in curve.keyframe_points:
+                            point.interpolation = 'CONSTANT'
+                        curve.update()
+
+        scene.frame_set(current_frame, subframe=current_subframe)
+        if animated_count:
+            self.log("Animated project textures: %d material texture channels switched at source keyframes" %
+                     animated_count)
+
     def _text_font(self, resource_id):
         """Load a Mine-imator font resource once and return its Blender font datablock."""
         if not resource_id or str(resource_id).lower() == 'none':
