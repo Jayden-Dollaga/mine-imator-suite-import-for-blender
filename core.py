@@ -123,7 +123,7 @@ def resolve_project_path(value: str | os.PathLike[str]) -> Path:
 def load_json(path: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8-sig") as handle:
-            data = json.load(handle)
+            data = json.load(handle, strict=False)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise BridgeError(f"Could not read JSON from {path}: {exc}") from exc
     if not isinstance(data, dict):
