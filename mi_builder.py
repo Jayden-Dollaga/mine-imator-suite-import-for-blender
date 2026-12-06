@@ -303,7 +303,7 @@ class MaterialLib:
             tex.extension = 'REPEAT' if key.repeat else 'EXTEND'
             tex.location = (x, 0)
             tex['mi_texture_role'] = 'base'
-            tex['mi_texture_ref_path'] = str(key.tex[1]) if key.tex else ''
+            tex['mi_texture_ref_path'] = bpy.path.abspath(img.filepath) if img is not None else ''
             color_out = tex.outputs['Color']
             alpha_out = tex.outputs['Alpha']
             x += 250
@@ -394,7 +394,7 @@ class MaterialLib:
             material_node.extension = 'REPEAT' if key.repeat else 'EXTEND'
             material_node.location = (-900, -850)
             material_node['mi_texture_role'] = 'material'
-            material_node['mi_texture_ref_path'] = str(key.material_tex[1]) if key.material_tex else ''
+            material_node['mi_texture_ref_path'] = bpy.path.abspath(material_image.filepath) if material_image is not None else ''
             material_node['mi_material_format'] = int(key.material_format)
             separate = nodes.new('ShaderNodeSeparateColor')
             separate.mode = 'RGB'
@@ -486,7 +486,7 @@ class MaterialLib:
             normal_tex.extension = 'REPEAT' if key.repeat else 'EXTEND'
             normal_tex.location = (-900, -500)
             normal_tex['mi_texture_role'] = 'normal'
-            normal_tex['mi_texture_ref_path'] = str(key.normal_tex[1]) if key.normal_tex else ''
+            normal_tex['mi_texture_ref_path'] = bpy.path.abspath(normal_image.filepath) if normal_image is not None else ''
             normal_map = nodes.new('ShaderNodeNormalMap')
             normal_map.location = (-650, -500)
             links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
