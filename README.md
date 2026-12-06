@@ -4,6 +4,10 @@ The Mine-imator Suite (environment, world scenery, camera and lights, Render Exp
 Mine-imator Importer core (by Alexandra). The importer core now builds all geometry; the Suite supplies
 everything around it.
 
+## Source of truth
+
+The official [StuffByDavid/Mine-imator](https://github.com/StuffByDavid/Mine-imator) repository is the reference for Mine-imator timeline semantics, camera behavior, and rendering effects. See [docs/MINEIMATOR_SOURCE_OF_TRUTH.md](docs/MINEIMATOR_SOURCE_OF_TRUTH.md) for the pinned upstream revision and verified camera/render source paths. The upstream application is referenced, not copied into this add-on.
+
 ## Known Bugs (may be fixed later)
 
 1. Some materials will appear white if "Run Mcprep material preparation" is active while importing
