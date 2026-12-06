@@ -88,6 +88,20 @@ class TransitionNormalizationTests(unittest.TestCase):
         }, 34)
         self.assertEqual(timeline.keyframe_positions(), [1.5])
 
+    def test_text_and_texture_properties_switch_instead_of_interpolating(self):
+        timeline = mi_data.Timeline({
+            "id": "stepped",
+            "type": "text",
+            "keyframes": {
+                "0": {"TEXT": "First", "TEXTURE_OBJ": "texture_a", "RGB_MUL": [0.0, 0.0, 0.0]},
+                "10": {"TEXT": "Second", "TEXTURE_OBJ": "texture_b", "RGB_MUL": [1.0, 1.0, 1.0]},
+            },
+        }, 34)
+        middle = timeline.values_at(5)
+        self.assertEqual(middle["TEXT"], "First")
+        self.assertEqual(middle["TEXTURE_OBJ"], "texture_a")
+        self.assertAlmostEqual(middle["RGB_MUL"][0], 0.5, places=7)
+
     def test_bezier_endpoints(self):
         self.assertEqual(mi_data.ease_bezier(0.0, 1.0, 0.0, 0.0, 1.0), 0.0)
         self.assertEqual(mi_data.ease_bezier(1.0, 1.0, 0.0, 0.0, 1.0), 1.0)
