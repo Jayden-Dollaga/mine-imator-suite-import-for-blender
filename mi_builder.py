@@ -31,6 +31,7 @@ class Options:
         self.frame = int(kw.get('frame', 0))
         self.animation = bool(kw.get('animation', True))
         self.anim_step = max(1, int(kw.get('anim_step', 1)))
+        self.scene_fps = max(0, min(1000, int(kw.get('scene_fps', 0))))
         self.unit_scale = float(kw.get('unit_scale', 1.0 / 16.0))
         self.import_hidden = bool(kw.get('import_hidden', True))
         self.pack_textures = bool(kw.get('pack_textures', True))
