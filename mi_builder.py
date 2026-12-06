@@ -1278,6 +1278,125 @@ class Importer:
                  (created, track_count))
         return created
 
+    def _prepare_animated_materials(self):
+        """Give animated timelines private material datablocks to prevent cross-object keying."""
+        animated_properties = ('RGB_MUL', 'ALPHA', 'ROUGHNESS', 'METALLIC', 'SUBSURFACE', 'EMISSIVE')
+        self.material_animation_targets = {}
+        for tid, obj in self.objects.items():
+            timeline = self.project.timelines.get(tid)
+            if timeline is None or getattr(obj, 'type', None) != 'MESH':
+                continue
+            if len(timeline.keyframes) < 2:
+                continue
+            if not any(
+                len({repr(key.values.get(prop)) for key in timeline.keyframes}) > 1
+                for prop in animated_properties
+            ):
+                continue
+            private_materials = []
+            for slot_index, material in enumerate(obj.data.materials):
+                if material is None:
+                    continue
+                private = material.copy()
+                private.name = "%s_MI_Animated_%s" % (material.name, str(tid))
+                private["mi_animated_timeline_id"] = str(tid)
+                obj.data.materials[slot_index] = private
+                private_materials.append(private)
+            if private_materials:
+                self.material_animation_targets[tid] = private_materials
+
+    def _animate_materials(self, scene):
+        """Bake supported animated PBR values into per-object editable material node curves."""
+        targets = getattr(self, 'material_animation_targets', {})
+        if not targets:
+            return
+
+        start, end = self.project.frame_range()
+        source_samples = {
+            float(frame) for frame in range(math.floor(start), math.ceil(end) + 1)
+            if start <= frame <= end
+        }
+        source_samples.update((float(start), float(end)))
+        for timeline in self.project.order:
+            source_samples.update(float(key.position) for key in timeline.keyframes)
+        source_samples = sorted(source_samples)
+
+        initial_states = self.frame_states or {}
+        initial_multipliers = {}
+        initial_alphas = {}
+        node_targets = {}
+        for tid, materials in targets.items():
+            state = initial_states.get(tid)
+            inherit = state.inherit if state is not None else {}
+            initial_multipliers[tid] = srgb_to_linear(inherit.get('RGB_MUL') or mi_data.WHITE)
+            initial_alphas[tid] = float(inherit.get('ALPHA', 1.0) if inherit.get('ALPHA') is not None else 1.0)
+            for material in materials:
+                tree = getattr(material, 'node_tree', None)
+                if tree is None:
+                    continue
+                bsdf = next((node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED'), None)
+                if bsdf is None:
+                    continue
+                sockets = {}
+                for name in ('Base Color', 'Alpha', 'Roughness', 'Metallic',
+                             'Subsurface Weight', 'Subsurface', 'Emission Strength'):
+                    socket = _find_socket(bsdf.inputs, name)
+                    if socket is not None and not socket.is_linked:
+                        sockets[name] = {
+                            'socket': socket,
+                            'base': tuple(socket.default_value) if hasattr(socket.default_value, '__len__')
+                                    else float(socket.default_value),
+                            'path': socket.path_from_id('default_value'),
+                        }
+                node_targets.setdefault(tid, []).append((tree, sockets))
+
+        state_cache = {}
+        for source_frame in source_samples:
+            states = mi_data.evaluate(
+                self.project, source_frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, 'no_scale', ()),
+            )
+            state_cache[source_frame] = states
+
+        for tid, material_targets in node_targets.items():
+            timeline = self.project.timelines.get(tid)
+            if timeline is None:
+                continue
+            base_mul = initial_multipliers.get(tid, srgb_to_linear(mi_data.WHITE))
+            base_alpha = initial_alphas.get(tid, 1.0)
+            for source_frame in source_samples:
+                state = state_cache[source_frame].get(tid)
+                if state is None:
+                    continue
+                values = state.inherit
+                current_mul = srgb_to_linear(values.get('RGB_MUL') or mi_data.WHITE)
+                current_alpha = float(values.get('ALPHA', 1.0) if values.get('ALPHA') is not None else 1.0)
+                ratio = tuple(
+                    current_mul[index] / base_mul[index] if abs(base_mul[index]) > 1e-6 else 1.0
+                    for index in range(3)
+                )
+                alpha_ratio = current_alpha / base_alpha if abs(base_alpha) > 1e-6 else 1.0
+                frame = self._output_frame(source_frame)
+                for tree, sockets in material_targets:
+                    assignments = {
+                        'Base Color': lambda base: (
+                            base[0] * ratio[0], base[1] * ratio[1], base[2] * ratio[2], base[3]
+                        ),
+                        'Alpha': lambda base: max(0.0, min(1.0, base * alpha_ratio)),
+                        'Roughness': lambda _base: max(0.0, min(1.0, float(values.get('ROUGHNESS', 1.0) or 0.0))),
+                        'Metallic': lambda _base: max(0.0, min(1.0, float(values.get('METALLIC', 0.0) or 0.0))),
+                        'Subsurface Weight': lambda _base: max(0.0, min(1.0, float(values.get('SUBSURFACE', 0.0) or 0.0))),
+                        'Subsurface': lambda _base: max(0.0, min(1.0, float(values.get('SUBSURFACE', 0.0) or 0.0))),
+                        'Emission Strength': lambda _base: max(0.0, float(values.get('EMISSIVE', 0.0) or 0.0)),
+                    }
+                    for name, target in sockets.items():
+                        socket = target['socket']
+                        socket.default_value = assignments[name](target['base'])
+                        tree.keyframe_insert(data_path=target['path'], frame=frame)
+
+            for tree, _sockets in material_targets:
+                self._set_baked_interpolation(tree, timeline)
+
     def _build_text_variants(self, timeline, primary, collection):
         """Represent stepped Mine-imator TEXT changes with switchable Blender text objects."""
         if timeline.type != 'text':
@@ -1632,6 +1751,8 @@ class Importer:
         if self.extras is not None:
             self.extras.finalize(self)
         self.distribute_collections()
+        if opt.animation:
+            self._prepare_animated_materials()
 
         # The Sequencer Scene is workspace-specific in Blender 5.x. Always
         # point the workspace used for this import at the scene we populated,
@@ -1675,6 +1796,7 @@ class Importer:
                 if not self.messages or not any("Using evaluator bake:" in message for message in self.messages):
                     self.log("Using evaluator bake for rig, IK, or unsupported hierarchy features")
                 self.bake_animation(scene)
+            self._animate_materials(scene)
 
         if opt.pack_textures:
             for img in self.textures.images.values():
