@@ -1151,26 +1151,21 @@ class SceneImporter:
 
         # Blender 5.0 moved compositor trees out of Scene.node_tree and into
         # standalone CompositorNodeTree datablocks. Keep the 4.x path as well.
-        if hasattr(scene, "compositing_node_group"):
+        is_blender_5 = hasattr(scene, "compositing_node_group")
+        if is_blender_5:
             tree = bpy.data.node_groups.new("Mine-imator Compositor", "CompositorNodeTree")
             scene.compositing_node_group = tree
             tree.interface.new_socket(
                 name="Image", in_out="OUTPUT", socket_type="NodeSocketColor"
             )
-            output = tree.nodes.new("NodeGroupOutput")
-            output.location = (650, 100)
-            output_socket = output.inputs.get("Image")
         else:
             scene.use_nodes = True
             tree = scene.node_tree
-            output = tree.nodes.new("CompositorNodeComposite")
-            output.location = (650, 100)
-            output_socket = output.inputs.get("Image")
 
         nodes, links = tree.nodes, tree.links
         nodes.clear()
-        # Recreate the output after clearing; Blender 5.x requires a group output.
-        if hasattr(scene, "compositing_node_group"):
+        # Blender 5.x uses a group output; Blender 4.x uses Composite.
+        if is_blender_5:
             output = nodes.new("NodeGroupOutput")
             output.location = (650, 100)
             output_socket = output.inputs.get("Image")
