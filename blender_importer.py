@@ -1215,6 +1215,9 @@ class SceneImporter:
                 size = glow.inputs.get("Size")
                 if size is not None:
                     size.default_value = max(0.0, min(1.0, float(data.get("mi_cam_bloom_radius", 1.0))))
+                strength = glow.inputs.get("Strength")
+                if strength is not None:
+                    strength.default_value = max(0.0, float(data.get("mi_cam_bloom_intensity", 1.0)))
                 glow.location = (-430, 100)
                 links.new(current, glow.inputs.get("Image"))
                 current = glow.outputs.get("Image")
@@ -1249,48 +1252,71 @@ class SceneImporter:
 
         if vignette:
             try:
+                # Mine-imator blends the source image toward a user colour outside a
+                # circular radius. The previous mask multiplication forced the corners
+                # to black and ignored the source strength and colour controls.
+                radius = max(0.005, min(1.0, float(data.get("mi_cam_vignette_radius", 0.5))))
+                softness = max(0.005, min(1.0, float(data.get("mi_cam_vignette_softness", 0.5))))
+                strength = max(0.0, min(1.0, float(data.get("mi_cam_vignette_strength", 1.0))))
+                color = data.get("mi_cam_vignette_color", (0.0, 0.0, 0.0, 1.0))
+                color = tuple(float(channel) for channel in color[:4])
+                if len(color) == 3:
+                    color = (*color, 1.0)
+
                 ellipse = nodes.new("CompositorNodeEllipseMask")
-                ellipse.name = "MI Vignette Shape"
-                ellipse.label = "Mine-imator vignette mask (approximation)"
+                ellipse.name = "MI Vignette Radius"
+                ellipse.label = "Mine-imator vignette radius"
                 ellipse.x = 0.5
                 ellipse.y = 0.5
-                vignette_radius = max(0.0, min(1.0, float(data.get("mi_cam_vignette_radius", 1.0))))
-                ellipse.width = max(0.05, min(1.0, 0.5 + vignette_radius * 0.5))
+                ellipse.width = max(0.01, min(1.0, radius * 2.0))
                 ellipse.height = ellipse.width
-                ellipse.location = (-150, -220)
+                ellipse.location = (-360, -240)
 
                 blur = nodes.new("CompositorNodeBlur")
-                blur.name = "MI Vignette Feather"
+                blur.name = "MI Vignette Softness"
+                blur.label = "Mine-imator vignette softness (approximation)"
                 blur.filter_type = "GAUSS"
-                vignette_softness = max(0.0, min(1.0, float(data.get("mi_cam_vignette_softness", 0.5))))
-                blur.size_x = max(1, round(180 * vignette_softness))
+                blur.size_x = max(1, round(180 * softness))
                 blur.size_y = blur.size_x
-                blur.location = (50, -220)
+                blur.location = (-140, -240)
                 links.new(ellipse.outputs.get("Mask"), blur.inputs.get("Image"))
 
-                # MixRGB was removed in Blender 5.0; use the replacement Mix node
-                # where available, while retaining the legacy node on Blender 4.x.
+                invert = nodes.new("CompositorNodeMath")
+                invert.operation = "SUBTRACT"
+                invert.inputs[0].default_value = 1.0
+                invert.location = (50, -240)
+                links.new(blur.outputs.get("Image"), invert.inputs[1])
+
+                factor = nodes.new("CompositorNodeMath")
+                factor.operation = "MULTIPLY"
+                factor.inputs[1].default_value = strength
+                factor.location = (220, -240)
+                links.new(invert.outputs[0], factor.inputs[0])
+
+                tint = nodes.new("CompositorNodeRGB")
+                tint.outputs[0].default_value = color
+                tint.location = (220, -430)
+
                 try:
-                    multiply = nodes.new("CompositorNodeMix")
-                    multiply.data_type = "RGBA"
-                    multiply.blend_type = "MULTIPLY"
-                    factor_socket = multiply.inputs.get("Factor")
-                    if factor_socket is not None:
-                        factor_socket.default_value = 1.0
-                    a_socket = multiply.inputs.get("A")
-                    b_socket = multiply.inputs.get("B")
+                    mix = nodes.new("CompositorNodeMix")
+                    mix.data_type = "RGBA"
+                    mix.blend_type = "MIX"
+                    factor_socket = mix.inputs.get("Factor")
+                    a_socket = mix.inputs.get("A")
+                    b_socket = mix.inputs.get("B")
+                    result_socket = mix.outputs.get("Result")
                 except Exception:
-                    multiply = nodes.new("CompositorNodeMixRGB")
-                    multiply.blend_type = "MULTIPLY"
-                    multiply.inputs[0].default_value = 1.0
-                    a_socket = multiply.inputs[1]
-                    b_socket = multiply.inputs[2]
-                multiply.name = "MI Vignette"
-                multiply.label = "Mine-imator vignette (soft multiply)"
-                multiply.location = (350, 100)
+                    mix = nodes.new("CompositorNodeMixRGB")
+                    mix.blend_type = "MIX"
+                    factor_socket, a_socket, b_socket = mix.inputs[0], mix.inputs[1], mix.inputs[2]
+                    result_socket = mix.outputs.get("Image")
+                mix.name = "MI Vignette"
+                mix.label = "Mine-imator vignette (colour and strength approximation)"
+                mix.location = (430, 100)
+                links.new(factor.outputs[0], factor_socket)
                 links.new(current, a_socket)
-                links.new(blur.outputs.get("Image"), b_socket)
-                current = multiply.outputs.get("Result") or multiply.outputs.get("Image")
+                links.new(tint.outputs[0], b_socket)
+                current = result_socket
                 applied.append("vignette")
             except Exception as exc:
                 self.report.fallbacks.append(f"Vignette compositor approximation skipped: {exc}")
