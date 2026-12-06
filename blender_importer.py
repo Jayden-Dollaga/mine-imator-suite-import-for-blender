@@ -929,6 +929,7 @@ class SceneImporter:
         mi_options = mi_builder.Options(
             version=options.version, mi_dir=self.mineimator_dir(), asset_zip=options.asset_pack_path,
             frame=options.frame, animation=options.animation, anim_step=options.anim_step,
+            scene_fps=options.scene_fps,
             unit_scale=options.unit_scale, import_hidden=options.import_hidden,
             pack_textures=options.pack_textures, merge_vertices=options.merge_vertices,
             depth_masks=options.depth_masks, rig=options.rig, ik=options.ik, ik_keep_pose=options.ik_keep_pose,
