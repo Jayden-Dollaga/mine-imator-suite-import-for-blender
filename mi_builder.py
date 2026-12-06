@@ -1124,35 +1124,46 @@ class Importer:
             target.objects.link(obj)
 
     def import_audio(self, scene):
-        """Create Blender VSE sound strips from Mine-imator audio timelines."""
+        """Rebuild Mine-imator audio tracks as editable Blender VSE sound strips.
+
+        Mine-imator audio timelines are tracks. Each keyframe on an audio
+        timeline is a sound-event/clip, not a separate Blender track. Keep
+        every event from one source timeline on the same Sequencer channel.
+        """
         audio_timelines = [tl for tl in self.project.order if tl.type == "audio"]
         if not audio_timelines:
             return 0
 
         editor = scene.sequence_editor_create()
-        # Blender collections can be empty and still evaluate as False. Do not
-        # use boolean fallback here: an empty modern 'strips' collection is valid.
         strips = getattr(editor, "strips", None)
         if strips is None:
             strips = getattr(editor, "sequences", None)
         if strips is None:
             self.log("Warning: this Blender version does not expose a Video Sequencer strip collection; audio was not imported")
             return 0
-        created = 0
-        channel = 1
-        fps = float(scene.render.fps) / max(float(scene.render.fps_base), 1e-8)
 
-        for timeline in audio_timelines:
-            if timeline.hide:
-                # Keep hidden source tracks out of the mix, matching MI's hide flag.
+        created = 0
+        max_end = int(scene.frame_end)
+        fps = float(scene.render.fps) / max(float(scene.render.fps_base), 1e-8)
+        track_count = len(audio_timelines)
+        if track_count > 128:
+            self.log("Warning: %d Mine-imator audio tracks exceed Blender's 128-channel limit; later tracks will share channel 128" % track_count)
+
+        for track_index, timeline in enumerate(audio_timelines):
+            # One Mine-imator audio timeline maps to one Blender VSE channel.
+            # Its keyframes are separate sound events placed along that track.
+            channel = min(track_index + 1, 128)
+            if not timeline.keyframes:
+                self.log("Audio track '%s' contains no sound events" % (timeline.name or timeline.id))
                 continue
-            for key in timeline.keyframes:
+
+            for event_index, key in enumerate(timeline.keyframes):
                 values = key.values
                 resource_id = values.get("SOUND_OBJ")
                 resource = self.project.resource(resource_id)
                 if resource is None or not resource.filename:
-                    self.log("Warning: audio '%s' at frame %d has no sound resource" %
-                             (timeline.name or timeline.id, key.position))
+                    self.log("Warning: audio event %d on '%s' has no sound resource" %
+                             (event_index + 1, timeline.name or timeline.id))
                     continue
 
                 filepath = mi_assets.find_project_file(self.project.folder, resource.filename)
@@ -1161,46 +1172,57 @@ class Importer:
                              (timeline.name or timeline.id, resource.filename))
                     continue
 
+                event_frame = int(round(self._output_frame(key.position)))
+                event_name = timeline.name or os.path.basename(filepath)
+                if len(timeline.keyframes) > 1:
+                    event_name = "%s [%02d]" % (event_name, event_index + 1)
+
                 try:
-                    strip = strips.new_sound(
-                        timeline.name or os.path.basename(filepath),
-                        filepath,
-                        channel,
-                        int(round(self._output_frame(key.position))),
-                    )
+                    strip = strips.new_sound(event_name, filepath, channel, event_frame)
                 except (AttributeError, RuntimeError, TypeError) as exc:
-                    self.log("Warning: could not create audio strip '%s': %s" %
+                    self.log("Warning: could not create audio event '%s': %s" %
                              (resource.filename, exc))
                     continue
 
-                strip.volume = max(0.0, float(values.get("SOUND_VOLUME", 1.0) or 0.0))
-                # Mine-imator stores source trims in seconds. Its clip duration is
-                # ((source_samples / sample_rate) / pitch + SOUND_END - SOUND_START)
-                # * project_tempo. Negative SOUND_END therefore trims the tail.
+                volume = max(0.0, float(values.get("SOUND_VOLUME", 1.0) or 0.0))
+                pitch = float(values.get("SOUND_PITCH", 1.0) or 1.0)
                 source_start = max(0.0, float(values.get("SOUND_START", 0.0) or 0.0))
                 source_end = float(values.get("SOUND_END", 0.0) or 0.0)
-                pitch = float(values.get("SOUND_PITCH", 1.0) or 1.0)
+                strip.volume = volume
+
+                # Mine-imator stores source trims in seconds. The old Blender
+                # frame_offset properties remain available as compatibility
+                # aliases in Blender 5.x; use them when exposed.
                 if source_start:
-                    strip.frame_offset_start = int(round(source_start * fps))
+                    try:
+                        strip.frame_offset_start = int(round(source_start * fps))
+                    except (AttributeError, RuntimeError, TypeError, ValueError):
+                        self.log("Warning: could not apply start trim to audio '%s'" % event_name)
                 if source_end < 0.0:
-                    strip.frame_offset_end = int(round(-source_end * fps))
+                    try:
+                        strip.frame_offset_end = int(round(-source_end * fps))
+                    except (AttributeError, RuntimeError, TypeError, ValueError):
+                        self.log("Warning: could not apply end trim to audio '%s'" % event_name)
+
                 if pitch > 0.0 and abs(pitch - 1.0) > 1e-6:
-                    # Blender 5.x exposes sound-strip retiming keys rather than a
-                    # direct pitch/speed property. Moving the end key changes the
-                    # source playback rate; leave pitch correction disabled so the
-                    # resulting tone changes just as it does in Mine-imator.
                     applied_pitch = False
                     if hasattr(strip, "pitch"):
-                        strip.pitch = pitch
-                        applied_pitch = True
-                    elif hasattr(strip, "speed_factor"):
-                        strip.speed_factor = pitch
-                        applied_pitch = True
-                    elif hasattr(strip, "retiming_keys"):
+                        try:
+                            strip.pitch = pitch
+                            applied_pitch = True
+                        except (AttributeError, RuntimeError, TypeError, ValueError):
+                            pass
+                    if not applied_pitch and hasattr(strip, "speed_factor"):
+                        try:
+                            strip.speed_factor = pitch
+                            applied_pitch = True
+                        except (AttributeError, RuntimeError, TypeError, ValueError):
+                            pass
+                    if not applied_pitch and hasattr(strip, "retiming_keys"):
                         try:
                             keys = strip.retiming_keys
-                            start_frame = int(strip.frame_final_start)
-                            duration = max(1, int(strip.frame_final_duration))
+                            start_frame = int(getattr(strip, "frame_final_start", event_frame))
+                            duration = max(1, int(getattr(strip, "frame_final_duration", 1)))
                             if len(keys) < 2 and hasattr(keys, "add"):
                                 if len(keys) == 0:
                                     keys.add(timeline_frame=start_frame)
@@ -1216,33 +1238,44 @@ class Importer:
                         except (AttributeError, RuntimeError, TypeError, ValueError):
                             applied_pitch = False
                     if not applied_pitch:
-                        self.log(
-                            "Warning: could not apply pitch %.3f to audio '%s' in this Blender version"
-                            % (pitch, timeline.name or timeline.id)
-                        )
+                        self.log("Warning: could not apply pitch %.3f to audio '%s' in this Blender version" %
+                                 (pitch, event_name))
                 elif pitch <= 0.0:
-                    self.log(
-                        "Warning: audio '%s' has non-positive pitch %.3f and was skipped"
-                        % (timeline.name or timeline.id, pitch)
-                    )
+                    self.log("Warning: audio '%s' has non-positive pitch %.3f; strip was muted" %
+                             (event_name, pitch))
                     try:
-                        strips.remove(strip)
+                        strip.mute = True
                     except (AttributeError, RuntimeError, TypeError):
                         pass
-                    continue
+
+                # Preserve the source event data on each editable strip. This
+                # also lets the FPS retimer recalculate trims from seconds.
                 strip["mine_imator_source_start_seconds"] = source_start
                 strip["mine_imator_source_end_offset_seconds"] = source_end
                 strip["mine_imator_pitch"] = pitch
-                strip["mine_imator_volume"] = strip.volume
+                strip["mine_imator_volume"] = volume
                 strip["mine_imator_timeline_id"] = timeline.id
+                strip["mine_imator_timeline_name"] = timeline.name or ("Audio %d" % (track_index + 1))
+                strip["mine_imator_track_index"] = track_index
+                strip["mine_imator_event_index"] = event_index
                 strip["mine_imator_keyframe"] = int(key.position)
                 strip["mine_imator_source"] = resource.filename
+                strip["mine_imator_loop_end_seconds"] = source_end if source_end > 0.0 else 0.0
+
+                try:
+                    right = getattr(strip, "frame_final_end", None)
+                    if right is None:
+                        right = event_frame + max(1, int(getattr(strip, "frame_final_duration", 1)))
+                    max_end = max(max_end, int(right))
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    pass
                 created += 1
-                channel += 1
 
         self.stats["audio_strip"] = created
-        self.log("Audio imported: %d sound strips from %d timelines" %
-                 (created, len(audio_timelines)))
+        if created:
+            scene.frame_end = max(int(scene.frame_end), max_end)
+        self.log("Audio imported: %d sound events across %d Mine-imator audio tracks" %
+                 (created, track_count))
         return created
 
     def run(self, context, collection=None):
@@ -1514,15 +1547,24 @@ class Importer:
             self.extras.finalize(self)
         self.distribute_collections()
 
-        # Audio strips belong to the imported scene's SequenceEditor. Since
-        # Blender 5.0, each workspace has a separate Sequencer Scene selector;
-        # creating scene.sequence_editor alone does not make that scene visible
-        # in the workspace's Video Sequencer. Link workspaces that actually
-        # contain a Sequencer editor to the scene we just populated.
+        # The Sequencer Scene is workspace-specific in Blender 5.x. Always
+        # point the workspace used for this import at the scene we populated,
+        # even when its current screen does not yet contain a Sequencer editor.
+        # Also update any other workspaces that already contain a Sequencer.
         audio_count = self.import_audio(scene)
         if audio_count:
             linked_workspaces = 0
+            current_workspace = getattr(context, "workspace", None)
+            if current_workspace is not None:
+                try:
+                    current_workspace.sequencer_scene = scene
+                    linked_workspaces += 1
+                except (AttributeError, TypeError, ValueError) as exc:
+                    self.log("Warning: could not link active workspace to imported audio: %s" % exc)
+
             for workspace in bpy.data.workspaces:
+                if workspace == current_workspace:
+                    continue
                 has_sequencer = any(
                     area.type == 'SEQUENCE_EDITOR'
                     for screen in workspace.screens
@@ -1534,21 +1576,11 @@ class Importer:
                     workspace.sequencer_scene = scene
                     linked_workspaces += 1
                 except (AttributeError, TypeError, ValueError) as exc:
-                    self.log("Warning: could not link workspace '%s' to the imported audio sequence: %s"
-                             % (workspace.name, exc))
+                    self.log("Warning: could not link workspace '%s' to imported audio: %s" %
+                             (workspace.name, exc))
 
-            # Some Blender layouts expose the current workspace even if its
-            # screen is not included in the workspace screen collection yet.
-            workspace = getattr(context, "workspace", None)
-            if workspace is not None and not getattr(workspace, "sequencer_scene", None):
-                try:
-                    workspace.sequencer_scene = scene
-                    linked_workspaces += 1
-                except (AttributeError, TypeError, ValueError):
-                    pass
-
-            self.log("Audio sequencer scene: '%s' linked to %d workspace(s)"
-                     % (scene.name, linked_workspaces))
+            self.log("Audio Sequencer: %d events linked to '%s' (%d workspace(s)); each Mine-imator track maps to one VSE channel" %
+                     (audio_count, scene.name, linked_workspaces))
 
         if opt.animation:
             if self._can_import_native_animation():
