@@ -2223,6 +2223,81 @@ class Importer:
         return True
 
     @staticmethod
+    def _camera_lens_from_fov(camera_data, fov):
+        """Convert Mine-imator's vertical field of view (degrees) to Blender lens."""
+        fov = math.radians(float(fov if fov is not None else 45.0))
+        fov = max(0.001, min(fov, math.radians(170.0)))
+        camera_data.sensor_fit = "VERTICAL"
+        return camera_data.sensor_height / (2.0 * math.tan(fov / 2.0))
+
+    def _set_camera_cut_markers(self, scene):
+        """Translate Mine-imator camera visibility hand-offs into Blender camera markers."""
+        cameras = [
+            (self.project.timelines[tid], obj)
+            for tid, obj in self.objects.items()
+            if tid in self.project.timelines
+            and self.project.timelines[tid].type == "camera"
+            and getattr(obj, "type", None) == "CAMERA"
+        ]
+        if not cameras:
+            return
+
+        frames = set()
+        for timeline, _obj in cameras:
+            frames.update(timeline.keyframe_positions())
+            parent_id = timeline.parent
+            while parent_id:
+                parent = self.project.timelines.get(parent_id)
+                if parent is None:
+                    break
+                frames.update(parent.keyframe_positions())
+                parent_id = parent.parent
+        if not frames:
+            frames.add(scene.frame_start)
+
+        for marker in list(scene.timeline_markers):
+            if marker.name.startswith("MI Camera Cut: "):
+                scene.timeline_markers.remove(marker)
+
+        active = None
+        initial_camera = None
+        marker_camera = None
+        for frame in sorted(frames):
+            states = mi_data.evaluate(
+                self.project, frame, self.part_lookup, ik=self.opt.ik,
+                no_scale=getattr(self, "no_scale", ()),
+            )
+            visible = []
+            for timeline, obj in cameras:
+                state = states.get(timeline.id)
+                if state is None:
+                    continue
+                is_visible = (not timeline.hide) and (state.inherit.get("VISIBLE", 1) or 0) > 0
+                if is_visible:
+                    visible.append((timeline, obj))
+
+            # Keep the current shot during overlaps. When it becomes hidden,
+            # hand off to the first visible camera in Mine-imator project order.
+            if active is None or not any(obj is active for _tl, obj in visible):
+                active = visible[0][1] if visible else active
+
+            if active is not None and active is not marker_camera:
+                timeline = next(tl for tl, obj in cameras if obj is active)
+                name = timeline.name or active.name
+                marker = scene.timeline_markers.new(
+                    "MI Camera Cut: %s" % name, frame=int(frame)
+                )
+                marker.camera = active
+                marker_camera = active
+                if initial_camera is None:
+                    initial_camera = active
+
+        if initial_camera is not None:
+            scene.camera = initial_camera
+        elif scene.camera is None:
+            scene.camera = cameras[0][1]
+
+    @staticmethod
     def _action_fcurves(owner):
         anim_data = getattr(owner, "animation_data", None)
         action = getattr(anim_data, "action", None)
@@ -2257,7 +2332,7 @@ class Importer:
                     point.interpolation = "CONSTANT"
                 curve.update()
                 continue
-            if curve.data_path not in {"location", "rotation_quaternion", "scale"}:
+            if curve.data_path not in {"location", "rotation_quaternion", "scale", "lens"}:
                 continue
 
             for index, point in enumerate(points):
@@ -2383,7 +2458,17 @@ class Importer:
                 inserted += 1
 
             self._set_native_interpolation(obj, timeline)
+            if timeline.type == "camera" and getattr(obj, "type", None) == "CAMERA":
+                camera_data = obj.data
+                for frame in sorted(own_frames):
+                    values = frame_states[frame][timeline.id].values
+                    camera_data.lens = self._camera_lens_from_fov(
+                        camera_data, values.get("CAM_FOV", 45.0)
+                    )
+                    camera_data.keyframe_insert(data_path="lens", frame=frame)
+                self._set_native_interpolation(camera_data, timeline)
 
+        self._set_camera_cut_markers(scene)
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
         self.animation_mode = "native"
         self.animation_baked = False
@@ -2409,6 +2494,7 @@ class Importer:
         last_transform = {}
         last_visibility = {}
         last_bone = {}
+        last_camera_lens = {}
         movable = [tid for tid in self.objects if tid not in self.rig_meshes]
         for f in frames:
             states = mi_data.evaluate(proj, f, self.part_lookup, ik=self.opt.ik, no_scale=getattr(self, 'no_scale', ()))
@@ -2459,6 +2545,16 @@ class Importer:
                 obj.location = loc
                 obj.rotation_euler = euler
                 obj.scale = sca
+                if tl.type == "camera" and getattr(obj, "type", None) == "CAMERA":
+                    camera_data = obj.data
+                    lens = self._camera_lens_from_fov(
+                        camera_data, states[tid].values.get("CAM_FOV", 45.0)
+                    )
+                    previous_lens = last_camera_lens.get(tid)
+                    if previous_lens is None or abs(lens - previous_lens) > 1e-6 or f == frames[-1]:
+                        camera_data.lens = lens
+                        camera_data.keyframe_insert(data_path="lens", frame=f)
+                        last_camera_lens[tid] = lens
                 vis = (not tl.hide) and (states[tid].inherit.get('VISIBLE', 1) or 0) > 0
                 hide_viewport = (not vis) or tl.lq_hiding
                 hide_render = (not vis) or tl.hq_hiding
@@ -2525,6 +2621,9 @@ class Importer:
         # default Bezier handles reshape the motion between them.
         for tid, obj in self.objects.items():
             self._set_baked_interpolation(obj, proj.timelines.get(tid))
+        for tid, obj in self.objects.items():
+            if getattr(obj, "type", None) == "CAMERA":
+                self._set_baked_interpolation(obj.data)
         for rig in self.rigs.values():
             bone_timelines = {}
             for tid, spec in rig["bones"].items():
@@ -2534,6 +2633,7 @@ class Importer:
                     if spec[1]:
                         bone_timelines[spec[1]] = timeline
             self._set_baked_interpolation(rig["obj"], bone_timelines=bone_timelines)
+        self._set_camera_cut_markers(scene)
         scene.frame_set(self.opt.frame if start <= self.opt.frame <= end else start)
         self.animation_baked = True
         self.animation_mode = 'baked'
