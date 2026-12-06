@@ -132,6 +132,55 @@ def outgoing_transition_at(timeline, frame, tolerance=1e-5):
     return ordered[index].values.get("TRANSITION", "linear")
 
 
+
+def simplify_sample_indices(samples, tolerance=1e-3, protected_frames=(), frame_tolerance=1e-5):
+    """Return sample indices for a value-preserving piecewise-linear reduction.
+
+    Samples are ordered (frame, value) pairs. Endpoints and protected authored
+    frames are always retained. RDP reduction removes samples only when their
+    deviation from the replacement linear segment is within tolerance.
+    """
+    samples = tuple((float(frame), float(value)) for frame, value in samples)
+    count = len(samples)
+    if count <= 2:
+        return tuple(range(count))
+
+    protected = tuple(float(frame) for frame in protected_frames)
+    anchors = {0, count - 1}
+    for index, (frame, _value) in enumerate(samples):
+        if any(abs(frame - target) <= frame_tolerance for target in protected):
+            anchors.add(index)
+
+    ordered_anchors = sorted(anchors)
+    keep = set(ordered_anchors)
+
+    def reduce_segment(left, right):
+        if right <= left + 1:
+            return
+        x0, y0 = samples[left]
+        x1, y1 = samples[right]
+        span = x1 - x0
+        if span <= 0.0:
+            return
+        worst_index = None
+        worst_error = float(tolerance)
+        for index in range(left + 1, right):
+            x, y = samples[index]
+            expected = y0 + (y1 - y0) * ((x - x0) / span)
+            error = abs(y - expected)
+            if error > worst_error:
+                worst_error = error
+                worst_index = index
+        if worst_index is not None:
+            keep.add(worst_index)
+            reduce_segment(left, worst_index)
+            reduce_segment(worst_index, right)
+
+    for left, right in zip(ordered_anchors, ordered_anchors[1:]):
+        reduce_segment(left, right)
+    return tuple(sorted(keep))
+
+
 def timeline_tracks(project, timeline_id):
     """Return all authored property tracks for one timeline."""
     target = str(timeline_id)
