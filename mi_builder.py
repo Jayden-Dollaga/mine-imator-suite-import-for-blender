@@ -1751,7 +1751,7 @@ class Importer:
                 text_variants = self._build_text_variants(tl, obj, coll)
                 if text_variants:
                     self.log("Text animation: %d stepped text variants imported for '%s'" %
-                             (text_variants + 1, tl.name or tl.id))
+                             (text_variants, tl.name or tl.id))
             self.base_world[tl.id] = Wd
             created += 1
             self.stats[tl.type] = self.stats.get(tl.type, 0) + 1
