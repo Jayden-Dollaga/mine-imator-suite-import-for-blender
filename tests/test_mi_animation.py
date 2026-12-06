@@ -93,6 +93,40 @@ class SourceTrackTests(unittest.TestCase):
         self.assertEqual(mi_animation.baked_interpolation("easeInOutQuad"), "LINEAR")
         self.assertEqual(mi_animation.baked_interpolation("Bezier"), "LINEAR")
 
+    def test_transition_lookup_snaps_float_round_trip_to_authored_key(self):
+        timeline = FakeTimeline()
+        timeline.keyframes = [
+            FakeKeyframe(0, {"POS_X": 0.0, "TRANSITION": "instant"}),
+            FakeKeyframe(12, {"POS_X": 10.0, "TRANSITION": "easeOutQuad"}),
+        ]
+        self.assertEqual(
+            mi_animation.outgoing_transition_at(timeline, 11.9999999997),
+            "easeOutQuad",
+        )
+        self.assertEqual(
+            mi_animation.outgoing_transition_at(timeline, 12.0000000002),
+            "easeOutQuad",
+        )
+        self.assertEqual(
+            mi_animation.outgoing_transition_at(timeline, 11.5),
+            "instant",
+        )
+
+    def test_transition_lookup_is_chronological_even_if_input_is_not(self):
+        timeline = FakeTimeline()
+        timeline.keyframes = [
+            FakeKeyframe(12, {"POS_X": 10.0, "TRANSITION": "easeOutQuad"}),
+            FakeKeyframe(0, {"POS_X": 0.0, "TRANSITION": "instant"}),
+        ]
+        self.assertEqual(
+            mi_animation.outgoing_transition_at(timeline, 12.0),
+            "easeOutQuad",
+        )
+        self.assertEqual(
+            mi_animation.outgoing_transition_at(timeline, 6.0),
+            "instant",
+        )
+
     def test_named_transitions_map_to_native_blender_easing(self):
         cases = {
             "linear": ("LINEAR", "AUTO"),
