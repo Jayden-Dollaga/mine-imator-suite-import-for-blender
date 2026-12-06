@@ -262,12 +262,12 @@ def find_project_file(project_folder, filename):
     # Preserve absolute paths, while normalizing separators for project-relative
     # paths exported on Windows and imported on POSIX (or vice versa).
     direct = raw if os.path.isabs(raw) else os.path.join(
-        project_folder, raw.replace('\\\\', os.sep).replace('/', os.sep)
+        project_folder, raw.replace(chr(92), os.sep).replace('/', os.sep)
     )
     if os.path.isfile(direct):
         return os.path.abspath(direct)
 
-    normalized = raw.replace('\\\\', '/').replace('\\', '/').lstrip('./')
+    normalized = raw.replace(chr(92), '/').lstrip('./')
     normalized = '/'.join(part for part in normalized.split('/') if part not in ('', '.'))
     wanted_path = normalized.casefold()
     wanted_base = os.path.basename(normalized).casefold()
