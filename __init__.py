@@ -345,8 +345,13 @@ class MIBRIDGE_PG_settings(PropertyGroup):
     )
     anim_step: IntProperty(
         name="Fallback bake step",
-        description="Frames between evaluator-baked keys when native animation is not supported",
+        description="Output frames between evaluator-baked keys when native animation is not supported",
         default=1, min=1, max=50,
+    )
+    scene_fps: IntProperty(
+        name="Blender FPS",
+        description="Output frame rate; 0 uses Mine-imator project tempo. Animation duration is preserved when this differs from source tempo",
+        default=0, min=0, max=1000,
     )
     unit_scale: FloatProperty(
         name="Scale",
@@ -438,6 +443,7 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
         frame=settings.frame,
         animation=settings.animation,
         anim_step=settings.anim_step,
+        scene_fps=settings.scene_fps,
         unit_scale=settings.unit_scale,
         import_hidden=settings.import_hidden,
         pack_textures=settings.pack_textures,
@@ -709,6 +715,7 @@ class MIBRIDGE_PT_import_options(Panel):
         row = layout.row()
         row.enabled = settings.animation
         row.prop(settings, "anim_step")
+        layout.prop(settings, "scene_fps")
         layout.separator()
         layout.prop(settings, "rig")
         column = layout.column()
