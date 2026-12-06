@@ -97,6 +97,12 @@ class ModelFile:
     def __init__(self, data, source, base):
         """source: 'file' (modelo del usuario) o 'mc' (incluido en Mine-imator).
         base: carpeta del archivo (file) o None."""
+        if not isinstance(data, dict):
+            raise ValueError("Mine-imator model data must be a JSON object")
+        parts = data.get('parts')
+        if not isinstance(parts, list):
+            raise ValueError("Mine-imator model data must contain a parts array")
+
         self.source = source
         self.base = base
         self.name = data.get('name', '')
@@ -117,7 +123,9 @@ class ModelFile:
         self.is_part = False
         self.parts = []
         self.part_map = {}
-        for p in data.get('parts') or []:
+        for p in parts:
+            if not isinstance(p, dict):
+                continue
             part = ModelPart(p, self, self)
             if part.valid:
                 self.parts.append(part)
@@ -125,7 +133,13 @@ class ModelFile:
     @classmethod
     def load_file(cls, path):
         with open(path, 'r', encoding='utf-8-sig') as f:
-            data = json.load(f)
+            # Match Project.load(): Mine-imator permits literal control
+            # characters in text fields, which strict JSON rejects.
+            data = json.load(f, strict=False)
+        if not isinstance(data, dict):
+            raise ValueError("The .mimodel root must be a JSON object")
+        if not isinstance(data.get('parts'), list):
+            raise ValueError("The .mimodel has no parts array")
         return cls(data, 'file', os.path.dirname(path))
 
     @classmethod
@@ -158,7 +172,7 @@ def _list_or_single(val, axes, default):
 class ModelPart:
     def __init__(self, m, parent, root):
         self.valid = False
-        if m.get('visible') is False:
+        if not isinstance(m, dict) or m.get('visible') is False:
             return
         if not isinstance(m.get('name'), str):
             return
