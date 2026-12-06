@@ -2768,10 +2768,12 @@ class Importer:
             # The initial mesh residual is baked into geometry, so detect when
             # hierarchy evaluation produces a different residual later instead
             # of silently presenting the resulting drift as a successful bake.
+            evaluated_worlds = {}
             for tid, state in states.items():
                 if tid not in self.base_residual:
                     continue  # timeline was excluded from this import
-                _decomposed, residual = decompose(self.conv.matrix(self._evaluated_engine_matrix(tid, state)))
+                decomposed, residual = decompose(self.conv.matrix(self._evaluated_engine_matrix(tid, state)))
+                evaluated_worlds[tid] = decomposed
                 current_residual = residual if residual is not None else Matrix.Identity(4)
                 base_residual = self.base_residual.get(tid, Matrix.Identity(4))
                 if tid not in self.shear_warnings and max(
@@ -2782,13 +2784,18 @@ class Importer:
             worlds = {}
             for tid in movable:
                 state = states[tid]
-                engine_matrix = self._evaluated_engine_matrix(tid, state)
                 timeline = proj.timelines[tid]
                 if timeline.type == "camera" and bool(state.values.get("CAM_SHAKE", False)):
                     engine_matrix = self._camera_shake_matrix(
                         source_frame, proj.tempo, state.values
-                    ) @ engine_matrix
-                worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
+                    ) @ self._evaluated_engine_matrix(tid, state)
+                    worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
+                else:
+                    # Shear validation already decomposed this same evaluated matrix.
+                    worlds[tid] = evaluated_worlds.get(tid)
+                    if worlds[tid] is None:
+                        engine_matrix = self._evaluated_engine_matrix(tid, state)
+                        worlds[tid], _r = decompose(self.conv.matrix(engine_matrix))
             poses = {}
             for root_id, rig in self.rigs.items():
                 rp = self.rig_poses(root_id, states, worlds[root_id])
