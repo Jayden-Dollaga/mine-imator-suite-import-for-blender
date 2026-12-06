@@ -1122,14 +1122,7 @@ class Importer:
             return 0
 
         editor = scene.sequence_editor_create()
-        # Blender 5.x exposes the current strip collection as `strips`.
-        # An empty Blender collection is false-y, so using `or` here silently
-        # selects the legacy `sequences` collection on a fresh editor. Prefer
-        # the modern collection whenever the attribute exists; only fall back
-        # when this Blender version does not expose it.
-        strips = getattr(editor, "strips", None)
-        if strips is None:
-            strips = getattr(editor, "sequences", None)
+        strips = getattr(editor, "strips", None) or getattr(editor, "sequences", None)
         if strips is None:
             self.log("Warning: this Blender version does not expose a Video Sequencer strip collection; audio was not imported")
             return 0
