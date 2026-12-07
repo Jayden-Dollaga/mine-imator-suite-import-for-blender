@@ -110,6 +110,7 @@ class MIModelToolsSession(PropertyGroup):
     bend_size: FloatProperty(name="Size", default=0.0, min=0.0)
     bend_axis: EnumProperty(name="Axis", items=tuple((v, v, "") for v in ("X", "Y", "Z", "XY", "XZ", "YZ", "XYZ")), default="X")
 
+    texture_target: EnumProperty(name="Apply to", items=(("part", "Part", "Set a texture override on the selected part"), ("shape", "Shape", "Set a texture override on the selected shape")), default="shape")
     texture_path: StringProperty(name="Texture", subtype="FILE_PATH")
     texture_width: FloatProperty(name="Texture width", default=64, min=1)
     texture_height: FloatProperty(name="Texture height", default=64, min=1)
@@ -279,6 +280,17 @@ class MIModel_OT_reparent_part(Operator):
             return {"CANCELLED"}
 
 
+class MIModel_OT_select_shape(Operator):
+    bl_idname = "mi_model.select_shape"
+    bl_label = "Select Shape"
+    index: IntProperty(min=0)
+
+    def execute(self, context):
+        session = context.scene.mi_model_tools
+        session.active_shape = self.index
+        _sync_editor(session)
+        return {"FINISHED"}
+
 class MIModel_OT_add_shape(Operator):
     bl_idname = "mi_model.add_shape"
     bl_label = "Add Shape"
@@ -406,7 +418,7 @@ class MIModel_OT_apply_texture(Operator):
         try:
             document = _document(session)
             path = session.texture_path.strip() or None
-            if session.active_shape < len(document.get_part(session.active_part).get("shapes", [])):
+            if session.texture_target == "shape":
                 document.set_texture(session.active_part, path,
                                      texture_size=(session.texture_width, session.texture_height),
                                      shape_index=session.active_shape)
@@ -497,11 +509,9 @@ class MIModel_PT_tools(Panel):
         if shape_list:
             for index, shape in enumerate(shape_list):
                 row = shapes.row(align=True)
-                op = row.operator("mi_model.select_part", text="Shape %d — %s" % (index, shape.get("type", "unknown")),
+                op = row.operator("mi_model.select_shape", text="Shape %d - %s" % (index, shape.get("type", "unknown")),
                                   icon="MESH_CUBE", depress=index == session.active_shape)
-                op.part_name = session.active_part
-                # Shape selection is handled by the dedicated index field below.
-            shapes.prop(session, "active_shape")
+                op.index = index
             shapes.prop(session, "shape_from")
             shapes.prop(session, "shape_to")
             shapes.prop(session, "shape_position")
@@ -513,6 +523,7 @@ class MIModel_PT_tools(Panel):
 
         texture = layout.box()
         texture.label(text="Texture and UV", icon="TEXTURE")
+        texture.prop(session, "texture_target")
         texture.prop(session, "texture_path")
         row = texture.row(align=True)
         row.prop(session, "texture_width")
@@ -531,6 +542,7 @@ CLASSES = (
     MIModel_OT_delete_part,
     MIModel_OT_reparent_part,
     MIModel_OT_add_shape,
+    MIModel_OT_select_shape,
     MIModel_OT_delete_shape,
     MIModel_OT_apply_part,
     MIModel_OT_apply_shape,
