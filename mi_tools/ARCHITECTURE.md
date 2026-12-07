@@ -4,43 +4,68 @@ MI Tools is a modular Blender add-on for importing, editing, animating, and rend
 
 ## Reference projects and their roles
 
-- [MMD Tools](https://github.com/MMD-Blender/blender_mmd_tools) is the product-design and workflow reference: a focused add-on experience with dedicated panels, model/material workflows, motion tools, and well-separated operations.
-- [Mine-Imator Community Build](https://github.com/Swooplezzz/Mine-Imator-Community-Build) is a behavioral reference for Mine-imator projects, animation, scene evaluation, resources, and rendering behavior.
-- [Modelbench Community Build](https://github.com/Swooplezzz/Modelbench-Community-Build) is the reference for the model-authoring workflow and `.mimodel` structure: hierarchical parts, shapes, textures, UVs, transforms, bend settings, visibility, and model saving/loading.
+- [MMD Tools](https://github.com/MMD-Blender/blender_mmd_tools) is the product-design and workflow reference: dedicated panels, organized model/material workflows, motion tools, and clear operator boundaries.
+- [Mine-Imator Community Build](https://github.com/Swooplezzz/Mine-Imator-Community-Build) is the behavioral reference for project formats, resources, animation, scene evaluation, and rendering.
+- [Modelbench Community Build](https://github.com/Swooplezzz/Modelbench-Community-Build) is the modeling reference for `.mimodel` hierarchy, parts, shapes, transforms, textures, UVs, bend settings, visibility, and save/load behavior.
 
-These projects are references, not code to copy wholesale. Reimplement the useful workflows in MI Tools' own architecture, preserve attribution and license obligations for any code or assets that are intentionally reused, and do not copy MMD branding or assets.
+These projects are references, not code to copy wholesale. Reimplement useful workflows in MI Tools' own architecture, preserve attribution and license obligations for intentionally reused code/assets, and do not copy MMD branding or assets.
 
 ## Product principles
 
-- **MI-native behavior:** Mine-imator and Modelbench define what project/model data means. Blender is the host and rendering/editing environment, not a reason to reinterpret those semantics.
-- **MMD-inspired usability:** borrow high-level interaction patterns such as dedicated panels, organized model controls, material tools, and animation workflows. Build an original MI-focused interface.
-- **Editable first:** retain meaningful object hierarchy, geometry, materials, rigs, and animation wherever possible.
-- **Fidelity by default:** performance modes are explicit and must not silently discard editable geometry, rigs, or animation.
-- **Blender-independent core:** parsing, data models, and evaluation should remain independent of bpy wherever practical.
-- **Incremental migration:** protect existing importer behavior and regression tests while moving code into the package in small steps.
+- **MI-native behavior:** Mine-imator and Modelbench define the meaning of project/model data. Blender is the host, not a reason to reinterpret those semantics.
+- **MMD-inspired usability:** borrow interaction patterns, not identity or implementation assumptions.
+- **Editable first:** retain meaningful hierarchy, geometry, materials, rigs, and animation.
+- **Fidelity by default:** performance options must disclose trade-offs and never silently discard editable data.
+- **Blender-independent core:** parsing, data models, and evaluation remain independent of `bpy` wherever practical.
+- **Incremental migration:** preserve the current importer and regression tests while replacing pieces deliberately.
 
-## Feature areas
+## Package structure
 
-- **Model Tools:** import and edit `.mimodel` files; create/manage parts and shapes; preserve parent hierarchy, transforms, bend data, texture inheritance, UVs, and model metadata.
-- **Animation Tools:** import and edit `.miproject` animation; preserve keyframes, interpolation, transitions, parenting, and MI-specific motion behavior.
-- **Materials & Rendering:** translate MI texture, color, alpha/blend, emissive, lighting, camera, and render properties as faithfully as Blender allows.
-- **Scene Tools:** manage imported project resources, cameras, lights, collections, and scene organization.
-- **Performance Tools:** optional optimizations for import, viewport, playback, and rendering, with clear fidelity trade-offs.
-- **Interchange:** investigate export and round-trip workflows only after the data model and loss boundaries are understood.
+```text
+mine-imator-suite-import-for-blender/
+├── __init__.py                 # Existing Blender add-on entry point
+├── mi_tools/
+│   ├── __init__.py
+│   ├── ARCHITECTURE.md
+│   ├── core/                    # MI data, parsing, geometry, evaluation, shared math
+│   ├── features/                 # High-level Model, Animation, Scene, Material workflows
+│   └── blender/                  # Blender integration and presentation
+│       ├── operators/
+│       ├── panels/
+│       ├── properties/
+│       ├── materials/
+│       └── performance/
+├── tests/                        # Existing and new regression tests
+├── docs/
+└── [legacy root modules]         # Kept during migration
+```
 
-## Package layout
+The three top-level layers have distinct responsibilities:
 
-- `core/`: project/model parsing, geometry, animation evaluation, assets, and shared math.
-- `features/models/`: model editing and Modelbench-compatible workflows.
-- `features/animation/`: MI animation and timeline workflows.
-- `features/scenes/`: project/scene organization.
-- `features/materials/`: MI material semantics and conversion.
-- `blender/`: Blender API integration and scene construction.
-- `blender/operators/`: import, conversion, editing, and utility operators.
-- `blender/panels/`: dedicated MI Tools UI.
-- `blender/properties/`: add-on settings and scene/object metadata.
-- `blender/performance/`: opt-in performance controls.
+- `core/` owns Mine-imator data and behavior. It must not import Blender or `bpy`.
+- `features/` composes core capabilities into user-facing MI workflows. It should not contain Blender UI code.
+- `blender/` owns Blender operators, panels, properties, material construction, and performance integration.
 
-## Migration strategy
+Keep this structure intentionally shallow. Add a module when it has a real responsibility; do not create nested feature packages pre-emptively.
 
-The current root-level modules remain in place initially. They are the proven compatibility implementation. Code will move into this package in small, tested steps, with import paths and Blender registration updated deliberately rather than through a risky bulk move. New model-editing features should be based on a documented MI model data structure rather than hard-coded assumptions in Blender operators.
+## Current migration boundary
+
+The root-level modules remain the compatibility implementation:
+
+- `mi_data.py`: project resources, templates, timelines, keyframes, and project evaluation.
+- `mi_geometry.py`: model parts/shapes, geometry generation, and Mine-imator model semantics.
+- `mi_animation.py`: animation track extraction, interpolation mapping, and baked-sample simplification.
+- `mi_assets.py`: asset and project-resource discovery.
+- `gm_math.py`: shared math primitives.
+
+`mi_tools.core.legacy` exposes these modules through a stable package-facing facade. This is an adapter, not a copy or relocation. New code should depend on the facade; legacy implementation files move only after behavior is covered by tests.
+
+## Development order
+
+1. Establish the package boundary and prove the facade resolves to the existing implementation.
+2. Build a documented, testable model-document representation from verified Modelbench serialization behavior.
+3. Implement model editing operations in `features/` without Blender dependencies.
+4. Connect those operations to Blender through `blender/`.
+5. Add animation, scene, material, and performance workflows incrementally.
+
+Every migration must preserve existing importer behavior and pass the regression suite before the legacy implementation is retired.
