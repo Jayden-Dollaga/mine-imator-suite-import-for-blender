@@ -15,6 +15,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 from ..features.models import ModelDocument
 from . import model_sync
 from . import performance
+from . import rigging
 
 
 _BEND_PART_ALIASES = {"top": "upper", "bottom": "lower"}
@@ -757,6 +758,7 @@ CLASSES = (
 
 def register():
     performance.register()
+    rigging.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mi_model_tools = bpy.props.PointerProperty(type=MIModelToolsSession)
@@ -768,4 +770,5 @@ def unregister():
         del bpy.types.Scene.mi_model_tools
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+    rigging.unregister()
     performance.unregister()

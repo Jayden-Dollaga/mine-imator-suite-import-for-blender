@@ -14,8 +14,10 @@ except ImportError:
     np = None
 from mathutils import Matrix, Vector
 
+from ..core import assets as mi_assets
 from ..core import math3d as gm
 from ..core import model_geometry as geo
+from .materials import get_or_create_material, load_image_cached
 from .performance import get_performance_settings
 
 
@@ -78,10 +80,12 @@ def _resolve_texture_path(texture_name: str | None, source_path: str | None) -> 
     if candidate.is_file():
         return str(candidate)
     if source_path:
-        base_dir = Path(source_path).resolve().parent
-        rel = base_dir / texture_name
-        if rel.is_file():
-            return str(rel)
+        base_dir = str(Path(source_path).resolve().parent)
+        found = mi_assets.find_project_file(base_dir, texture_name)
+        if found is None and not os.path.splitext(texture_name)[1]:
+            found = mi_assets.find_project_file(base_dir, texture_name + ".png")
+        if found:
+            return found
     return None
 
 
@@ -246,14 +250,23 @@ def _get_or_create_material(key: geo.MatKey, texture_abs_path: str | None, *, us
     return mat
 
 
-def _build_shape_polys(shape: geo.ModelShape, part: geo.ModelPart, source_path: str | None, *, simplify_bends: bool = False):
+def _build_shape_polys(
+    shape: geo.ModelShape,
+    part: geo.ModelPart,
+    source_path: str | None,
+    *,
+    simplify_bends: bool = False,
+    missing_textures: set[str] | None = None,
+):
     tex_name = shape.texture_name or part.texture_name
     tex_path = _resolve_texture_path(tex_name, source_path)
+    if tex_name and tex_path is None and missing_textures is not None:
+        missing_textures.add(tex_name)
 
     if shape.type == "block":
         sp = geo.gen_block(shape)
     elif shape.is3d:
-        img = _load_image_cached(tex_path)
+        img = load_image_cached(tex_path)
         alpha_fn = _image_alpha_sampler(img)
         if alpha_fn is not None:
             sp = geo.gen_plane_3d(shape, alpha_fn)
@@ -440,6 +453,7 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
 
     kept_parts = set()
     kept_shapes = set()
+    missing_textures: set[str] = set()
 
     # Create or update every part in hierarchy order (parents appear before children in raw_parts)
     part_objects = {}
@@ -516,6 +530,7 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
                     parsed_part,
                     document.source_path,
                     simplify_bends=bool(perf.viewport_simplify_bends),
+                    missing_textures=missing_textures,
                 )
                 mat_key = geo.MatKey(
                     tex_path,
@@ -528,7 +543,7 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
                     False,
                     cull=parsed_shape.hide_back,
                 )
-                mat = _get_or_create_material(
+                mat = get_or_create_material(
                     mat_key,
                     tex_path,
                     use_cache=bool(perf.material_cache),
@@ -549,6 +564,9 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
     # returns. When disabled, force a synchronous refresh before returning.
     if not getattr(perf, "deferred_depsgraph", True) and hasattr(context, "view_layer"):
         context.view_layer.update()
+
+    if missing_textures and hasattr(session, "status"):
+        session.status = "Warning: missing texture(s): " + ", ".join(sorted(missing_textures))
 
     return root_obj
 

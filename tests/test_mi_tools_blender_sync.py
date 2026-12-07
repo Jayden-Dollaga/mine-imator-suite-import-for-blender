@@ -70,19 +70,87 @@ def _install_fake_blender():
             if obj in self:
                 list.remove(self, obj)
 
+    class _FakeModifier:
+        def __init__(self, name, mtype):
+            self.name = name
+            self.type = mtype
+            self.object = None
+
+    class _FakeModifiers(list):
+        def new(self, name, mtype):
+            mod = _FakeModifier(name, mtype)
+            self.append(mod)
+            return mod
+
+        def remove(self, mod):
+            if mod in self:
+                list.remove(self, mod)
+
+    class _FakeVertexGroup:
+        def __init__(self, name):
+            self.name = name
+            self.weights = {}
+
+        def add(self, indices, weight, mode="REPLACE"):
+            for idx in indices:
+                self.weights[idx] = weight
+
+    class _FakeVertexGroups(_FakeCollectionList):
+        def new(self, name):
+            vg = _FakeVertexGroup(name)
+            self.append(vg)
+            return vg
+
+    class _FakeEditBone(dict):
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+            self.head = (0.0, 0.0, 0.0)
+            self.tail = (0.0, 1.0, 0.0)
+            self.parent = None
+            self.use_connect = False
+
+    class _FakeEditBones(_FakeCollectionList):
+        def new(self, name):
+            eb = _FakeEditBone(name)
+            self.append(eb)
+            return eb
+
+    class _FakeArmature:
+        def __init__(self, name):
+            self.name = name
+            self.users = 0
+            self.display_type = "STICK"
+            self.edit_bones = _FakeEditBones()
+
+    class _FakeArmatures(_FakeCollectionList):
+        def new(self, name):
+            arm = _FakeArmature(name)
+            self.append(arm)
+            return arm
+
     class _FakeObject(dict):
         def __init__(self, name, data=None):
             super().__init__()
             self.name = name
             self.data = data
+            if isinstance(data, _FakeArmature):
+                self.type = "ARMATURE"
+            elif isinstance(data, _FakeMesh):
+                self.type = "MESH"
+            else:
+                self.type = "EMPTY"
             self.parent = None
             self.matrix_parent_inverse = _FakeMatrix.Identity(4)
             self.matrix_basis = _FakeMatrix.Identity(4)
             self.hide_viewport = False
             self.hide_render = False
+            self.show_in_front = False
             self.empty_display_type = "PLAIN_AXES"
             self.empty_display_size = 1.0
             self.selected = False
+            self.modifiers = _FakeModifiers()
+            self.vertex_groups = _FakeVertexGroups()
             if data is not None and hasattr(data, "users"):
                 data.users += 1
 
@@ -223,6 +291,11 @@ def _install_fake_blender():
             self.append(obj)
             return obj
 
+        def remove(self, obj, do_unlink=False):
+            if getattr(obj, "data", None) is not None and hasattr(obj.data, "users"):
+                obj.data.users = max(0, obj.data.users - 1)
+            super().remove(obj, do_unlink=do_unlink)
+
     class _FakeMeshes(_FakeCollectionList):
         def new(self, name):
             mesh = _FakeMesh(name)
@@ -252,6 +325,7 @@ def _install_fake_blender():
         materials=_FakeMaterials(),
         collections=_FakeCollections(),
         images=_FakeImages(),
+        armatures=_FakeArmatures(),
     )
     fake_bpy.types = types.SimpleNamespace(
         Mesh=_FakeMesh,
@@ -315,6 +389,8 @@ class BlenderSyncTests(unittest.TestCase):
         cls.model_sync = import_module(pkg_name + ".mi_tools.blender.model_sync")
         cls.model_tools = import_module(pkg_name + ".mi_tools.blender.model_tools")
         cls.mi_geometry = import_module(pkg_name + ".mi_geometry")
+        cls.mi_material = import_module(pkg_name + ".mi_tools.blender.materials")
+        cls.blender_rigging = import_module(pkg_name + ".mi_tools.blender.rigging")
 
     @classmethod
     def tearDownClass(cls):
@@ -329,6 +405,7 @@ class BlenderSyncTests(unittest.TestCase):
         self.bpy.data.meshes.clear()
         self.bpy.data.materials.clear()
         self.bpy.data.collections.clear()
+        self.bpy.data.armatures.clear()
         scene_coll = self.bpy.data.collections.new("Scene Collection")
         self.update_calls = []
         self.context = types.SimpleNamespace(
@@ -518,6 +595,47 @@ class BlenderSyncTests(unittest.TestCase):
             axis, cuts, fn = mf.parts[0].shapes[0].transform((30.0, 0.0, 0.0), "realistic")
             bent = self.mi_geometry.apply_transform(polys, axis, cuts, fn)
             self.assertGreater(len(bent), 6)
+
+    def test_material_socket_lookup_prefers_color_identifiers_and_warns_on_missing_texture(self):
+        float_a = types.SimpleNamespace(identifier="A_Float", name="A")
+        color_a = types.SimpleNamespace(identifier="A_Color", name="A")
+        found = self.mi_material.find_socket([float_a, color_a], "A_Color", "A")
+        self.assertIs(found, color_a)
+
+        sample_with_missing_tex = dict(self.sample, texture="missing_skin.png")
+        doc = self.ModelDocument.from_data(sample_with_missing_tex)
+        session = types.SimpleNamespace(model_uid="texwarn1", filepath="", document_json="", status="")
+        self.model_sync.sync_model_to_blender(self.context, doc, session)
+        self.assertIn("missing_skin.png", session.status)
+
+    def test_auto_rig_is_repeatable_binds_shapes_and_removes_cleanly(self):
+        doc = self.ModelDocument.from_data(self.sample)
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        rig_settings = types.SimpleNamespace(
+            rig_type="MODELBENCH",
+            preserve_pivots=True,
+            preserve_transforms=True,
+            generate_controls=True,
+            custom_bone_names="",
+        )
+        arm1, spec1, bound1 = self.blender_rigging.generate_rig_in_blender(
+            self.context, doc, self.session, rig_settings
+        )
+        self.assertEqual(bound1, 1)
+        self.assertEqual(len(self.bpy.data.armatures), 1)
+        self.assertGreaterEqual(len(arm1.data.edit_bones), 3)
+
+        # Regenerating must reuse the same armature without duplicating it
+        arm2, _spec2, bound2 = self.blender_rigging.generate_rig_in_blender(
+            self.context, doc, self.session, rig_settings
+        )
+        self.assertIs(arm2, arm1)
+        self.assertEqual(bound2, 1)
+        self.assertEqual(len(self.bpy.data.armatures), 1)
+
+        removed = self.blender_rigging.remove_rig_from_blender(self.session.model_uid)
+        self.assertTrue(removed)
+        self.assertEqual(len(self.bpy.data.armatures), 0)
 
 
 if __name__ == "__main__":

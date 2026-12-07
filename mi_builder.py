@@ -739,7 +739,8 @@ class Importer:
                 p = mi_assets.find_project_file(model.base, name + '.png')
             if p is None:
                 p = mi_assets.find_project_file(self.project.folder, name)
-            return ('file', p) if p else None
+            if p is not None:
+                return ('file', p)
         p = self.assets.texture_path(name) if self.assets.ok else None
         return ('mc', p) if p else None
 
@@ -2255,8 +2256,10 @@ class Importer:
 
     def _bone_shape(self, part):
         """Dirección (MI) y longitudes (unidades MI) de los huesos de una parte."""
-        dirs = {'lower': (0, 0, -1), 'upper': (0, 0, 1), 'left': (-1, 0, 0),
-                'right': (1, 0, 0), 'back': (0, -1, 0), 'front': (0, 1, 0)}
+        dirs = {'lower': (0, 0, -1), 'upper': (0, 0, 1),
+                'bottom': (0, 0, -1), 'top': (0, 0, 1),
+                'left': (-1, 0, 0), 'right': (1, 0, 0),
+                'back': (0, -1, 0), 'front': (0, 1, 0)}
         corners = []
         for sh in part.shapes:
             rotm = gm.rotation(*sh.rotation)
