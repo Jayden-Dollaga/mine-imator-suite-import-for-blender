@@ -908,22 +908,35 @@ class BlenderSyncTests(unittest.TestCase):
                         msg=f"Part {part_name!r} matrix_world[{r}][{c}] mismatch",
                     )
 
-        # 1. Verify shape vertex world positions & shape-local position/rotation against mi_geometry + mi_data
+        # 1. Verify every generated shape vertex's world-space position against mi_data.evaluate() + mi_geometry
         hat_shape_obj = next(
             o for o in self.bpy.data.objects
             if o.get("mi_model_uid") == "steve1" and o.get("mi_part_name") == "Hat" and o.get("mi_model_role") == "shape"
         )
-        hat_world_verts = []
+        hat_part = parsed_model.part_map["Hat"]
+        hat_shape = hat_part.shapes[0]
+        hat_polys = self.mi_geometry.gen_block(hat_shape)
+        ax, cuts, fn = hat_shape.transform((0.0, 0.0, 0.0), "realistic")
+        hat_polys = self.mi_geometry.apply_transform(hat_polys, ax, cuts, fn)
+        px, py, pz = hat_shape.position
+        hat_mi_mat = states[tl_by_part["Hat"]].matrix_render
+        expected_hat_verts = set()
+        for poly in hat_polys:
+            for vx, vy, vz in poly.verts:
+                wx, wy, wz = self.gm_math.transform_point(hat_mi_mat, (vx + px, vy + py, vz + pz))
+                bx, by, bz = wx / 16.0, -wy / 16.0, wz / 16.0
+                expected_hat_verts.add((round(bx, 4), round(by, 4), round(bz, 4)))
+
+        mw = hat_shape_obj.matrix_world
+        actual_hat_verts = []
         for vx, vy, vz in hat_shape_obj.data.verts:
-            mw = hat_shape_obj.matrix_world
             wx = mw[0][0] * vx + mw[0][1] * vy + mw[0][2] * vz + mw[0][3]
             wy = mw[1][0] * vx + mw[1][1] * vy + mw[1][2] * vz + mw[1][3]
             wz = mw[2][0] * vx + mw[2][1] * vy + mw[2][2] * vz + mw[2][3]
-            hat_world_verts.append((wx, wy, wz))
-        self.assertGreater(len(hat_world_verts), 0)
-        # Hat is at Body(12) + Head(12) + Hat(8) = 32, scaled by model_scale 1.5 -> 48 MI units = 3.0m,
-        # rotated by Body(15 deg Y) and Hat(10 deg X)
-        self.assertTrue(all(v[2] > 2.5 for v in hat_world_verts))
+            actual_hat_verts.append((wx, wy, wz))
+        self.assertGreater(len(actual_hat_verts), 0)
+        for av in actual_hat_verts:
+            self.assertIn((round(av[0], 4), round(av[1], 4), round(av[2], 4)), expected_hat_verts)
 
         # 2. Repeated synchronization must not accumulate transforms or drift
         before_hat = [list(row) for row in hat_shape_obj.matrix_world.rows]
@@ -957,11 +970,20 @@ class BlenderSyncTests(unittest.TestCase):
                                     "shapes": [{"type": "block", "from": [-1, -2, -1], "to": [1, 0, 1], "uv": [0, 0]}],
                                 },
                                 {
-                                    "name": "HiddenCape",
+                                    "name": "HiddenLocked",
                                     "visible": False,
+                                    "lock_bend": True,
                                     "position": [0, 2, 5],
                                     "rotation": [10, 0, 0],
                                     "shapes": [{"type": "block", "from": [-3, -6, 0], "to": [3, 0, 1], "uv": [0, 0]}],
+                                },
+                                {
+                                    "name": "HiddenUnlocked",
+                                    "visible": False,
+                                    "lock_bend": False,
+                                    "position": [0, -2, 3],
+                                    "rotation": [0, 20, 0],
+                                    "shapes": [],
                                 },
                             ],
                         }
@@ -973,19 +995,53 @@ class BlenderSyncTests(unittest.TestCase):
         sess = types.SimpleNamespace(model_uid="nested1", filepath="", document_json="", status="")
         self.model_sync.sync_model_to_blender(self.context, doc, sess)
 
+        # Verify Hand and both hidden parts (lock_bend=True and lock_bend=False) against mi_data.evaluate()
+        # using a visible copy for reference evaluation.
+        visible_ref = json.loads(json.dumps(model_data))
+        for p in visible_ref["parts"][0]["parts"][0]["parts"]:
+            p["visible"] = True
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            ref_path = pathlib.Path(folder) / "nested.mimodel"
+            ref_path.write_text(json.dumps(visible_ref), encoding="utf-8")
+            ref_proj = self.mi_data.Project(str(ref_path))
+        ref_model = self.ModelDocument.from_data(visible_ref).model
+        ref_states = self.mi_data.evaluate(ref_proj, 0, lambda tl: ref_model.part_map.get(tl.model_part_name), ik=False)
+        ref_tls = {tl.model_part_name: tl.id for tl in ref_proj.order if tl.type == "bodypart"}
+
+        for pname in ("Torso", "UpperArm", "Hand"):
+            p_obj = next(
+                o for o in self.bpy.data.objects
+                if o.get("mi_model_uid") == "nested1" and o.get("mi_part_name") == pname and o.get("mi_model_role") == "part"
+            )
+            exp_m = self.model_sync._gm_to_blender_matrix(ref_states[ref_tls[pname]].matrix_render)
+            for r in range(4):
+                for c in range(4):
+                    self.assertAlmostEqual(p_obj.matrix_world[r][c], exp_m[r][c], places=4, msg=f"{pname}[{r}][{c}]")
+
         cape_obj = next(
             o for o in self.bpy.data.objects
-            if o.get("mi_model_uid") == "nested1" and o.get("mi_part_name") == "HiddenCape" and o.get("mi_model_role") == "part"
+            if o.get("mi_model_uid") == "nested1" and o.get("mi_part_name") == "HiddenLocked" and o.get("mi_model_role") == "part"
         )
         self.assertTrue(cape_obj.hide_viewport)
-        # HiddenCape position [0, 2, 5] in MI (x, y_up, z) -> Blender local (0, -5/16, 2/16)
+        # HiddenLocked position [0, 2, 5] in MI (x, y_up, z) -> Blender local (0, -5/16, 2/16)
         self.assertAlmostEqual(cape_obj.matrix_basis[1][3], -5.0 / 16.0, places=5)
         self.assertAlmostEqual(cape_obj.matrix_basis[2][3], 2.0 / 16.0, places=5)
 
-        # Make HiddenCape visible and re-sync
-        doc.set_visible("HiddenCape", True)
+        # Make HiddenLocked visible and re-sync -> complete 4x4 matrix_world must match reference evaluator
+        doc.set_visible("HiddenLocked", True)
+        doc.set_visible("HiddenUnlocked", True)
         self.model_sync.sync_model_to_blender(self.context, doc, sess)
         self.assertFalse(cape_obj.hide_viewport)
+        for pname in ("HiddenLocked", "HiddenUnlocked"):
+            p_obj = next(
+                o for o in self.bpy.data.objects
+                if o.get("mi_model_uid") == "nested1" and o.get("mi_part_name") == pname and o.get("mi_model_role") == "part"
+            )
+            exp_m = self.model_sync._gm_to_blender_matrix(ref_states[ref_tls[pname]].matrix_render)
+            for r in range(4):
+                for c in range(4):
+                    self.assertAlmostEqual(p_obj.matrix_world[r][c], exp_m[r][c], places=4, msg=f"{pname}[{r}][{c}]")
 
 
 if __name__ == "__main__":
