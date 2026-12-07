@@ -339,8 +339,8 @@ class ModelDocument:
         item["texture"] = texture
         if texture_size is not _MISSING:
             item["texture_size"] = _vector(texture_size, 2, "Texture size")
-        elif "texture_size" not in item:
-            item["texture_size"] = copy.deepcopy(self._data.get("texture_size", [64, 64]))
+        # When omitted, Mine-imator inherits the parent's texture dimensions.
+        # Do not write a guessed size into the document.
 
     def effective_texture(self, part_name: str, shape_index: int | None = None) -> tuple[str | None, tuple[float, float] | None]:
         """Resolve explicit shape/part texture overrides using MI inheritance."""
