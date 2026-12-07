@@ -158,11 +158,17 @@ def _install_fake_blender():
                 "Base Color": _FakeNodeInput("Base Color"),
                 "Alpha": _FakeNodeInput("Alpha"),
                 "Roughness": _FakeNodeInput("Roughness"),
+                "Metallic": _FakeNodeInput("Metallic"),
+                "Subsurface Weight": _FakeNodeInput("Subsurface Weight"),
+                "Subsurface Color": _FakeNodeInput("Subsurface Color"),
                 "Emission Color": _FakeNodeInput("Emission Color"),
                 "Emission Strength": _FakeNodeInput("Emission Strength"),
                 "Factor": _FakeNodeInput("Factor"),
+                "Factor_Float": _FakeNodeInput("Factor_Float"),
                 "A": _FakeNodeInput("A"),
+                "A_Color": _FakeNodeInput("A_Color"),
                 "B": _FakeNodeInput("B"),
+                "B_Color": _FakeNodeInput("B_Color"),
                 0: _FakeNodeInput("0"),
                 1: _FakeNodeInput("1"),
             }
@@ -170,6 +176,7 @@ def _install_fake_blender():
                 "Color": _FakeNodeOutput("Color"),
                 "Alpha": _FakeNodeOutput("Alpha"),
                 "Result": _FakeNodeOutput("Result"),
+                "Result_Color": _FakeNodeOutput("Result_Color"),
                 "Value": _FakeNodeOutput("Value"),
                 0: _FakeNodeOutput("0"),
             }
@@ -383,6 +390,56 @@ class BlenderSyncTests(unittest.TestCase):
         removed = self.model_sync.clear_model_from_blender(self.session.model_uid)
         self.assertEqual(removed, 2)
         self.assertEqual(len(self.bpy.data.objects), 0)
+
+    def test_missing_texture_keeps_3d_plane_geometry(self):
+        data = {
+            "name": "NoTexture3D",
+            "texture_size": [64, 32],
+            "parts": [{
+                "name": "Root",
+                "shapes": [{
+                    "type": "plane",
+                    "3d": True,
+                    "from": [0, 0, 0],
+                    "to": [8, 0, 8],
+                    "uv": [0, 0],
+                }],
+            }],
+        }
+        doc = self.ModelDocument.from_data(data)
+        part = doc.model.parts[0]
+        shape = part.shapes[0]
+        polys, texture_path = self.model_sync._build_shape_polys(shape, part, None)
+        self.assertIsNone(texture_path)
+        self.assertGreater(len(polys), 2)
+        ys = [vertex[1] for poly in polys for vertex in poly.verts]
+        self.assertGreater(max(ys) - min(ys), 0.0)
+
+    def test_model_material_applies_mix_add_and_principled_properties(self):
+        key = self.mi_geometry.MatKey(
+            None,
+            color=(0.8, 0.7, 0.6),
+            alpha=0.65,
+            emissive=0.4,
+            mix=(0.1, 0.2, 0.3),
+            mix_pct=0.35,
+            add=(0.05, 0.0, 0.0),
+            roughness=0.3,
+            metallic=0.6,
+            subsurface=0.2,
+            subsurface_color=(0.9, 0.8, 0.7),
+        )
+        mat = self.model_sync._get_or_create_material(key, None, use_cache=False)
+        nodes = list(mat.node_tree.nodes)
+        mix_nodes = [node for node in nodes if node.type == "ShaderNodeMix"]
+        self.assertGreaterEqual(len(mix_nodes), 2)
+        bsdf = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
+        self.assertAlmostEqual(bsdf.inputs["Roughness"].default_value, 0.3)
+        self.assertAlmostEqual(bsdf.inputs["Metallic"].default_value, 0.6)
+        self.assertAlmostEqual(bsdf.inputs["Subsurface Weight"].default_value, 0.2)
+        self.assertAlmostEqual(bsdf.inputs["Alpha"].default_value, 0.65)
+        self.assertAlmostEqual(bsdf.inputs["Emission Strength"].default_value, 0.4)
+        self.assertAlmostEqual(mix_nodes[-1].inputs["Factor_Float"].default_value, 0.35)
 
     def test_editor_sync_converts_degrees_to_radians_and_normalizes_bend(self):
         doc = self.ModelDocument.from_data(self.sample)

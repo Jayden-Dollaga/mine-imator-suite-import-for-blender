@@ -154,10 +154,19 @@ def _get_or_create_material(key: geo.MatKey, texture_abs_path: str | None, *, us
     s_base = bsdf.inputs.get("Base Color")
     s_alpha = bsdf.inputs.get("Alpha")
     s_rough = bsdf.inputs.get("Roughness")
+    s_metal = bsdf.inputs.get("Metallic")
+    s_sss = bsdf.inputs.get("Subsurface Weight") or bsdf.inputs.get("Subsurface")
+    s_sss_color = bsdf.inputs.get("Subsurface Color")
     s_ecol = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
     s_estr = bsdf.inputs.get("Emission Strength")
     if s_rough is not None:
-        s_rough.default_value = 1.0
+        s_rough.default_value = key.roughness
+    if s_metal is not None:
+        s_metal.default_value = key.metallic
+    if s_sss is not None:
+        s_sss.default_value = key.subsurface
+    if s_sss_color is not None:
+        s_sss_color.default_value = (*_srgb_to_linear(key.subsurface_color), 1.0)
 
     img = _load_image_cached(texture_abs_path)
     color_out = None
@@ -167,24 +176,50 @@ def _get_or_create_material(key: geo.MatKey, texture_abs_path: str | None, *, us
         tex.image = img
         tex.interpolation = "Closest"
         tex.extension = "REPEAT" if key.repeat else "EXTEND"
-        tex.location = (-600, 0)
+        tex.location = (-900, 0)
         color_out = tex.outputs["Color"]
         alpha_out = tex.outputs["Alpha"]
 
-    if color != (1.0, 1.0, 1.0):
-        if color_out is not None:
-            mix = nodes.new("ShaderNodeMix")
-            mix.data_type = "RGBA"
-            mix.blend_type = "MULTIPLY"
-            mix.inputs["Factor"].default_value = 1.0
-            mix.inputs["B"].default_value = (*color, 1.0)
-            links.new(color_out, mix.inputs["A"])
-            color_out = mix.outputs["Result"]
-        elif s_base is not None:
-            s_base.default_value = (*color, 1.0)
+    # Blender 5.x exposes typed sockets on ShaderNodeMix. Keep the older
+    # display names as fallbacks for mocked tests and compatible Blender builds.
+    node_x = -650
 
-    if color_out is not None and s_base is not None:
-        links.new(color_out, s_base)
+    def blend_color(blend_type, source, target_color, factor=1.0):
+        nonlocal node_x
+        node = nodes.new("ShaderNodeMix")
+        node.data_type = "RGBA"
+        node.blend_type = blend_type
+        node.location = (node_x, 0)
+        node_x += 220
+        factor_socket = node.inputs.get("Factor_Float") or node.inputs.get("Factor")
+        a_socket = node.inputs.get("A_Color") or node.inputs.get("A")
+        b_socket = node.inputs.get("B_Color") or node.inputs.get("B")
+        result_socket = node.outputs.get("Result_Color") or node.outputs.get("Result")
+        if factor_socket is not None:
+            factor_socket.default_value = factor
+        if isinstance(source, tuple):
+            a_socket.default_value = (*source, 1.0)
+        else:
+            links.new(source, a_socket)
+        b_socket.default_value = (*target_color, 1.0)
+        return result_socket
+
+    current_color = color_out if color_out is not None else color
+    if color_out is not None and color != (1.0, 1.0, 1.0):
+        current_color = blend_color("MULTIPLY", current_color, color)
+    if any(component > 0.0 for component in key.add):
+        current_color = blend_color("ADD", current_color, _srgb_to_linear(key.add))
+    if key.mix_pct > 0.0:
+        current_color = blend_color("MIX", current_color, _srgb_to_linear(key.mix), key.mix_pct)
+
+    if current_color is not color_out and color_out is not None:
+        mat["mi_tinted"] = True
+    if s_base is not None:
+        if isinstance(current_color, tuple):
+            s_base.default_value = (*current_color, 1.0)
+        else:
+            links.new(current_color, s_base)
+
     if alpha_out is not None and s_alpha is not None:
         if key.alpha < 0.999:
             math_mul = nodes.new("ShaderNodeMath")
@@ -199,10 +234,11 @@ def _get_or_create_material(key: geo.MatKey, texture_abs_path: str | None, *, us
 
     if key.emissive > 0.0 and s_estr is not None:
         s_estr.default_value = key.emissive
-        if color_out is not None and s_ecol is not None:
-            links.new(color_out, s_ecol)
-        elif s_ecol is not None:
-            s_ecol.default_value = (*color, 1.0)
+        if s_ecol is not None:
+            if isinstance(current_color, tuple):
+                s_ecol.default_value = (*current_color, 1.0)
+            else:
+                links.new(current_color, s_ecol)
 
     return mat
 
@@ -216,7 +252,16 @@ def _build_shape_polys(shape: geo.ModelShape, part: geo.ModelPart, source_path: 
     elif shape.is3d:
         img = _load_image_cached(tex_path)
         alpha_fn = _image_alpha_sampler(img)
-        sp = geo.gen_plane_3d(shape, alpha_fn) if alpha_fn else geo.gen_plane(shape)
+        if alpha_fn is not None:
+            sp = geo.gen_plane_3d(shape, alpha_fn)
+        else:
+            # Without readable alpha data, preserve the 3D construction rather
+            # than silently flattening the model. Treat the unavailable texture
+            # as fully opaque; its exact silhouette cannot be reconstructed.
+            tex_w = max(1, int(math.ceil(float(shape.texture_size[0]))))
+            tex_h = max(1, int(math.ceil(float(shape.texture_size[1]))))
+            opaque_alpha = (tex_w, tex_h, lambda _x, _y: 1.0)
+            sp = geo.gen_plane_3d(shape, opaque_alpha)
     else:
         sp = geo.gen_plane(shape)
 
