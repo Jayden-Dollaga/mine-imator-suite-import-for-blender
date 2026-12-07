@@ -1,0 +1,1993 @@
+diff --git a/__init__.py b/__init__.py
+index 1dd751b..14c7fa3 100644
+--- a/__init__.py
++++ b/__init__.py
+@@ -591,6 +591,8 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
+     }
+     if settings.mineimator_suite:
+         categories.add("environment")
++    perf = getattr(context.scene, "mi_performance", None)
++    import_hidden = settings.import_hidden and not bool(getattr(perf, "skip_hidden_on_import", False))
+     return ImportOptions(
+         categories=categories,
+         mineimator_path=bpy.path.abspath(settings.mineimator_path) if settings.mineimator_path else "",
+@@ -607,7 +609,7 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
+         project_tempo=settings.project_tempo,
+         scene_fps=settings.scene_fps,
+         unit_scale=settings.unit_scale,
+-        import_hidden=settings.import_hidden,
++        import_hidden=import_hidden,
+         pack_textures=settings.pack_textures,
+         merge_vertices=settings.merge_vertices,
+         depth_masks=settings.depth_masks,
+diff --git a/mi_builder.py b/mi_builder.py
+index 7219bbd..c288d79 100644
+--- a/mi_builder.py
++++ b/mi_builder.py
+@@ -2710,7 +2710,8 @@ class Importer:
+ 
+         removed = 0
+         for curve in Importer._action_fcurves(owner):
+-            if curve.data_path not in {"location", "rotation_euler", "rotation_quaternion", "scale"}:
++            leaf_path = curve.data_path.rsplit(".", 1)[-1]
++            if leaf_path not in {"location", "rotation_euler", "rotation_quaternion", "scale"}:
+                 continue
+             curve.update()
+             points = sorted(curve.keyframe_points, key=lambda point: float(point.co.x))
+@@ -3263,17 +3264,21 @@ class Importer:
+             for frame in sorted(all_frames)
+         }
+ 
++        worlds_by_frame = {}
+         inserted = 0
+         for timeline, obj, own_frames, inherited_frames in animated:
+             obj.rotation_mode = "QUATERNION"
+             previous_rotation = None
+             for frame in sorted(own_frames):
+                 states = frame_states[frame]
+-                worlds = {
+-                    tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
+-                    for tid in self.objects
+-                    if tid in states and tid not in self.rig_meshes
+-                }
++                worlds = worlds_by_frame.get(frame)
++                if worlds is None:
++                    worlds = {
++                        tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
++                        for tid in self.objects
++                        if tid in states and tid not in self.rig_meshes
++                    }
++                    worlds_by_frame[frame] = worlds
+                 world = worlds.get(timeline.id)
+                 if world is None:
+                     continue
+diff --git a/mi_geometry.py b/mi_geometry.py
+index 730397a..ba618ee 100644
+--- a/mi_geometry.py
++++ b/mi_geometry.py
+@@ -85,7 +85,12 @@ def tri(a, b, c, ta, tb, tc, invert=False):
+ # Modelos (.mimodel)
+ # ---------------------------------------------------------------------------
+ 
+-PART_AXIS = {'right': X, 'left': X, 'front': Y, 'back': Y, 'upper': Z, 'lower': Z}
++PART_AXIS = {
++    'right': X, 'left': X,
++    'front': Y, 'back': Y,
++    'upper': Z, 'lower': Z,
++    'top': Z, 'bottom': Z,
++}
+ AXIS_NAME = {'x': X, 'z': Y, 'y': Z}
+ 
+ 
+@@ -430,7 +435,7 @@ class ModelShape:
+         x1 = self.frm[segaxis]
+         size = self.to[segaxis] - x1
+         bendstart = (part.bend.offset - (self.position[segaxis] + x1)) - bendsize / 2
+-        invangle = bp in ('lower', 'back', 'left')
++        invangle = bp in ('lower', 'bottom', 'back', 'left')
+         n = max(int(math.ceil(detail)), 4)
+         cuts = []
+         for k in range(n + 1):
+@@ -481,7 +486,7 @@ class ModelShape:
+         size = self.to[segaxis] - x1
+         bendstart = (part.bend.offset - (self.position[segaxis] + x1)) - bendsize / 2
+         bendend = bendstart + bendsize
+-        invangle = bp in ('lower', 'back', 'left')
++        invangle = bp in ('lower', 'bottom', 'back', 'left')
+ 
+         n = max(int(math.ceil(detail)), 4)
+         cuts = []
+diff --git a/mi_tools/blender/model_sync.py b/mi_tools/blender/model_sync.py
+new file mode 100644
+index 0000000..36c1f6f
+--- /dev/null
++++ b/mi_tools/blender/model_sync.py
+@@ -0,0 +1,530 @@
++"""Live synchronization between ModelDocument (.mimodel) and Blender objects."""
++
++from __future__ import annotations
++
++import math
++import os
++import uuid
++from pathlib import Path
++
++import bpy
++try:
++    import numpy as np
++except ImportError:
++    np = None
++from mathutils import Matrix, Vector
++
++from ..core import math3d as gm
++from ..core import model_geometry as geo
++from .performance import get_performance_settings
++
++
++UNIT_SCALE = 1.0 / 16.0
++MODEL_COLLECTION_NAME = "MI Model Editor"
++
++
++def _srgb_to_linear(c):
++    def ch(v):
++        v = max(0.0, min(1.0, float(v)))
++        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
++    return (ch(c[0]), ch(c[1]), ch(c[2]))
++
++
++def _gm_to_blender_matrix(m, unit=UNIT_SCALE):
++    c_mat = Matrix.Diagonal((unit, -unit, unit, 1.0))
++    c_inv = Matrix.Diagonal((1.0 / unit, -1.0 / unit, 1.0 / unit, 1.0))
++    gm_mat = Matrix((
++        (m[0], m[4], m[8], m[12]),
++        (m[1], m[5], m[9], m[13]),
++        (m[2], m[6], m[10], m[14]),
++        (0.0, 0.0, 0.0, 1.0),
++    ))
++    return c_mat @ gm_mat @ c_inv
++
++
++def _mi_local_basis(position, rotation, unit=UNIT_SCALE):
++    """Convert Mine-imator (position, rotation_deg) to a Blender 4x4 basis matrix."""
++    m = gm.build(
++        float(position[0]), float(position[1]), float(position[2]),
++        float(rotation[0]), float(rotation[1]), float(rotation[2]),
++        1.0, 1.0, 1.0,
++    )
++    return _gm_to_blender_matrix(m, unit=unit)
++
++
++def _ensure_collection(context, name=MODEL_COLLECTION_NAME):
++    scene = context.scene
++    coll = bpy.data.collections.get(name)
++    if coll is None:
++        coll = bpy.data.collections.new(name)
++        scene.collection.children.link(coll)
++    elif coll.name not in scene.collection.children:
++        try:
++            scene.collection.children.link(coll)
++        except RuntimeError:
++            pass
++    return coll
++
++
++def _link_to_collection(obj, collection):
++    if obj.name not in collection.objects:
++        collection.objects.link(obj)
++
++
++def _resolve_texture_path(texture_name: str | None, source_path: str | None) -> str | None:
++    if not texture_name:
++        return None
++    candidate = Path(texture_name)
++    if candidate.is_file():
++        return str(candidate)
++    if source_path:
++        base_dir = Path(source_path).resolve().parent
++        rel = base_dir / texture_name
++        if rel.is_file():
++            return str(rel)
++    return None
++
++
++def _load_image_cached(filepath: str | None):
++    if not filepath:
++        return None
++    norm = os.path.normcase(os.path.abspath(filepath))
++    for img in bpy.data.images:
++        img_path = getattr(img, "filepath", "")
++        if img_path and os.path.normcase(os.path.abspath(bpy.path.abspath(img_path))) == norm:
++            return img
++    try:
++        return bpy.data.images.load(filepath, check_existing=True)
++    except Exception:
++        return None
++
++
++def _image_alpha_sampler(img):
++    if img is None or np is None:
++        return None
++    try:
++        w, h = img.size
++        if w <= 0 or h <= 0:
++            return None
++        px = np.asarray(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
++        alpha = np.flipud(px[:, :, 3]).copy()
++        return lambda x, y, a=alpha, iw=w, ih=h: float(a[y, x]) if (0 <= x < iw and 0 <= y < ih) else 0.0
++    except Exception:
++        return None
++
++
++def _get_or_create_material(key: geo.MatKey, texture_abs_path: str | None, *, use_cache: bool = True):
++    mat_tag = f"MI_Model_{hash((key, texture_abs_path)) & 0xffffffff:08x}"
++    if use_cache:
++        existing = bpy.data.materials.get(mat_tag)
++        if existing is not None:
++            return existing
++
++    mat = bpy.data.materials.new(mat_tag)
++    try:
++        mat.use_nodes = True
++    except AttributeError:
++        pass
++
++    semi = key.alpha < 0.999
++    if hasattr(mat, "surface_render_method"):
++        mat.surface_render_method = "BLENDED" if semi else "DITHERED"
++    if hasattr(mat, "blend_method"):
++        try:
++            mat.blend_method = "BLEND" if semi else "HASHED"
++        except TypeError:
++            pass
++    if hasattr(mat, "show_transparent_back"):
++        mat.show_transparent_back = not key.cull
++    mat.use_backface_culling = key.cull
++
++    color = _srgb_to_linear(key.color)
++    mat.diffuse_color = (color[0], color[1], color[2], key.alpha)
++
++    nt = mat.node_tree
++    nodes, links = nt.nodes, nt.links
++    bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
++    out = next((n for n in nodes if n.type == "OUTPUT_MATERIAL"), None)
++    if bsdf is None:
++        bsdf = nodes.new("ShaderNodeBsdfPrincipled")
++    if out is None:
++        out = nodes.new("ShaderNodeOutputMaterial")
++        links.new(bsdf.outputs[0], out.inputs[0])
++
++    s_base = bsdf.inputs.get("Base Color")
++    s_alpha = bsdf.inputs.get("Alpha")
++    s_rough = bsdf.inputs.get("Roughness")
++    s_ecol = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
++    s_estr = bsdf.inputs.get("Emission Strength")
++    if s_rough is not None:
++        s_rough.default_value = 1.0
++
++    img = _load_image_cached(texture_abs_path)
++    color_out = None
++    alpha_out = None
++    if img is not None:
++        tex = nodes.new("ShaderNodeTexImage")
++        tex.image = img
++        tex.interpolation = "Closest"
++        tex.extension = "REPEAT" if key.repeat else "EXTEND"
++        tex.location = (-600, 0)
++        color_out = tex.outputs["Color"]
++        alpha_out = tex.outputs["Alpha"]
++
++    if color != (1.0, 1.0, 1.0):
++        if color_out is not None:
++            mix = nodes.new("ShaderNodeMix")
++            mix.data_type = "RGBA"
++            mix.blend_type = "MULTIPLY"
++            mix.inputs["Factor"].default_value = 1.0
++            mix.inputs["B"].default_value = (*color, 1.0)
++            links.new(color_out, mix.inputs["A"])
++            color_out = mix.outputs["Result"]
++        elif s_base is not None:
++            s_base.default_value = (*color, 1.0)
++
++    if color_out is not None and s_base is not None:
++        links.new(color_out, s_base)
++    if alpha_out is not None and s_alpha is not None:
++        if key.alpha < 0.999:
++            math_mul = nodes.new("ShaderNodeMath")
++            math_mul.operation = "MULTIPLY"
++            math_mul.inputs[1].default_value = key.alpha
++            links.new(alpha_out, math_mul.inputs[0])
++            links.new(math_mul.outputs["Value"], s_alpha)
++        else:
++            links.new(alpha_out, s_alpha)
++    elif s_alpha is not None:
++        s_alpha.default_value = key.alpha
++
++    if key.emissive > 0.0 and s_estr is not None:
++        s_estr.default_value = key.emissive
++        if color_out is not None and s_ecol is not None:
++            links.new(color_out, s_ecol)
++        elif s_ecol is not None:
++            s_ecol.default_value = (*color, 1.0)
++
++    return mat
++
++
++def _build_shape_polys(shape: geo.ModelShape, part: geo.ModelPart, source_path: str | None, *, simplify_bends: bool = False):
++    tex_name = shape.texture_name or part.texture_name
++    tex_path = _resolve_texture_path(tex_name, source_path)
++
++    if shape.type == "block":
++        sp = geo.gen_block(shape)
++    elif shape.is3d:
++        img = _load_image_cached(tex_path)
++        alpha_fn = _image_alpha_sampler(img)
++        sp = geo.gen_plane_3d(shape, alpha_fn) if alpha_fn else geo.gen_plane(shape)
++    else:
++        sp = geo.gen_plane(shape)
++
++    bend_vec = tuple(part.bend.default_angle) if part.bend is not None else (0.0, 0.0, 0.0)
++    bend_style = "blocky" if simplify_bends else "realistic"
++    axis, cuts, fn = shape.transform(bend_vec, bend_style)
++    if simplify_bends and len(cuts) > 2:
++        cuts = [cuts[0], cuts[-1]]
++    sp = geo.apply_transform(sp, axis, cuts, fn)
++
++    px, py, pz = shape.position
++    for poly in sp:
++        poly.verts = [(v[0] + px, v[1] + py, v[2] + pz) for v in poly.verts]
++    return sp, tex_path
++
++
++def _populate_mesh_from_polys(mesh, polys, material):
++    valid_polys = [p for p in polys if len(p.verts) >= 3]
++    if not valid_polys:
++        mesh.clear_geometry()
++        mesh.materials.clear()
++        return False
++
++    co = []
++    uvl = []
++    sizes = []
++    for p in valid_polys:
++        co += p.verts[::-1]
++        uvl += p.uvs[::-1]
++        sizes.append(len(p.verts))
++
++    if np is not None:
++        arr = np.asarray(co, dtype=np.float64) * (UNIT_SCALE, -UNIT_SCALE, UNIT_SCALE)
++        keys = np.round(arr, 5)
++        _k, first, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
++        inv = inv.reshape(-1).tolist()
++        verts = arr[first].tolist()
++    else:
++        verts = []
++        vert_map = {}
++        inv = []
++        for vx, vy, vz in co:
++            pt = (vx * UNIT_SCALE, -vy * UNIT_SCALE, vz * UNIT_SCALE)
++            key = (round(pt[0], 5), round(pt[1], 5), round(pt[2], 5))
++            idx = vert_map.get(key)
++            if idx is None:
++                idx = len(verts)
++                vert_map[key] = idx
++                verts.append(pt)
++            inv.append(idx)
++
++    faces = []
++    keep = []
++    pos = 0
++    for n in sizes:
++        face = inv[pos:pos + n]
++        pos += n
++        ok = len(set(face)) >= 3
++        keep.append(ok)
++        if ok:
++            faces.append(face)
++
++    if not faces:
++        mesh.clear_geometry()
++        mesh.materials.clear()
++        return False
++
++    mesh.clear_geometry()
++    mesh.from_pydata(verts, [], faces)
++
++    if np is not None:
++        uv = np.asarray(uvl, dtype=np.float32).reshape(-1, 2)
++        if not all(keep):
++            uv = uv[np.repeat(np.asarray(keep), sizes)]
++        uv[:, 1] = 1.0 - uv[:, 1]
++        uv_flat = uv.ravel()
++    else:
++        uv_flat = []
++        pos = 0
++        for ok, n in zip(keep, sizes):
++            if ok:
++                for u, v in uvl[pos:pos + n]:
++                    uv_flat.extend((float(u), 1.0 - float(v)))
++            pos += n
++
++    uv_layer = mesh.uv_layers.get("UVMap") or mesh.uv_layers.new(name="UVMap")
++    uv_layer.data.foreach_set("uv", uv_flat)
++
++    mesh.materials.clear()
++    if material is not None:
++        mesh.materials.append(material)
++        mesh.polygons.foreach_set("material_index", [0] * len(faces))
++
++    mesh.update()
++    return True
++
++
++def _find_session_objects(model_uid: str):
++    root_obj = None
++    parts = {}
++    shapes = {}
++    for obj in list(bpy.data.objects):
++        if obj.get("mi_model_uid") != model_uid:
++            continue
++        role = obj.get("mi_model_role")
++        if role == "root":
++            root_obj = obj
++        elif role == "part":
++            parts[obj.get("mi_part_name", "")] = obj
++        elif role == "shape":
++            shapes[(obj.get("mi_part_name", ""), int(obj.get("mi_shape_index", -1)))] = obj
++    return root_obj, parts, shapes
++
++
++def _remove_object(obj):
++    data = getattr(obj, "data", None)
++    bpy.data.objects.remove(obj, do_unlink=True)
++    if data is not None and getattr(data, "users", 0) == 0 and isinstance(data, bpy.types.Mesh):
++        bpy.data.meshes.remove(data)
++
++
++def ensure_model_uid(session) -> str:
++    uid = getattr(session, "model_uid", "")
++    if not uid:
++        uid = uuid.uuid4().hex[:12]
++        session.model_uid = uid
++    return uid
++
++
++def _parse_parts_with_visibility(raw_data: dict, source_path: str | None):
++    """Build a ModelFile view plus raw part metadata (including hidden parts/shapes)."""
++    # ModelFile skips visible=False parts/shapes, so we walk raw_data alongside
++    # a temporary visible copy when needed to keep Blender hierarchy complete.
++    raw_parts = {}
++
++    def walk_raw(items, parent_name=None):
++        for item in items:
++            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
++                continue
++            raw_parts[item["name"]] = (item, parent_name)
++            walk_raw(item.get("parts") or [], item["name"])
++
++    walk_raw(raw_data.get("parts") or [])
++    base_dir = os.path.dirname(source_path) if source_path else None
++    model_file = geo.ModelFile(raw_data, "file" if base_dir else "mc", base_dir)
++    return raw_parts, model_file
++
++
++def sync_model_to_blender(context, document, session, *, full_rebuild: bool = False):
++    """Synchronize a ModelDocument into live, editable Blender objects in place."""
++    perf = get_performance_settings(getattr(context, "scene", None))
++    model_uid = ensure_model_uid(session)
++    coll = _ensure_collection(context)
++
++    if full_rebuild:
++        clear_model_from_blender(model_uid)
++
++    root_obj, existing_parts, existing_shapes = _find_session_objects(model_uid)
++    raw_data = document.to_data()
++    raw_parts, model_file = _parse_parts_with_visibility(raw_data, document.source_path)
++
++    root_name = document.name or "MI Model"
++    if root_obj is None:
++        root_obj = bpy.data.objects.new(root_name, None)
++        root_obj.empty_display_type = "PLAIN_AXES"
++        root_obj.empty_display_size = 0.5
++        root_obj["mi_model_uid"] = model_uid
++        root_obj["mi_model_role"] = "root"
++    else:
++        root_obj.name = root_name
++    _link_to_collection(root_obj, coll)
++    root_obj["mi_model_filepath"] = document.source_path or ""
++
++    kept_parts = set()
++    kept_shapes = set()
++
++    # Create or update every part in hierarchy order (parents appear before children in raw_parts)
++    part_objects = {}
++    for part_name, (raw_part, parent_name) in raw_parts.items():
++        kept_parts.add(part_name)
++        part_obj = existing_parts.get(part_name)
++        if part_obj is None:
++            part_obj = bpy.data.objects.new(part_name, None)
++            part_obj.empty_display_type = "PLAIN_AXES"
++            part_obj.empty_display_size = 0.25
++            part_obj["mi_model_uid"] = model_uid
++            part_obj["mi_model_role"] = "part"
++            part_obj["mi_part_name"] = part_name
++        else:
++            part_obj.name = part_name
++        _link_to_collection(part_obj, coll)
++        part_objects[part_name] = part_obj
++
++        parent_obj = part_objects.get(parent_name) if parent_name else root_obj
++        if part_obj.parent != parent_obj:
++            part_obj.parent = parent_obj
++            part_obj.matrix_parent_inverse = Matrix.Identity(4)
++
++        parsed_part = model_file.part_map.get(part_name)
++        if parsed_part is not None:
++            pos = parsed_part.position
++            rot = parsed_part.rotation
++        else:
++            pos = raw_part.get("position", (0.0, 0.0, 0.0))
++            rot = raw_part.get("rotation", (0.0, 0.0, 0.0))
++        part_obj.matrix_basis = _mi_local_basis(pos, rot)
++
++        visible = raw_part.get("visible", True) is not False
++        part_obj.hide_viewport = not visible
++        part_obj.hide_render = not visible
++
++        # Sync shapes for this part
++        raw_shapes = raw_part.get("shapes") or []
++        parsed_shape_iter = iter(parsed_part.shapes) if parsed_part is not None else iter(())
++        for shape_idx, raw_shape in enumerate(raw_shapes):
++            if not isinstance(raw_shape, dict):
++                continue
++            shape_visible = raw_shape.get("visible", True) is not False
++            parsed_shape = None
++            if parsed_part is not None and shape_visible and raw_shape.get("type") in ("block", "plane"):
++                parsed_shape = next(parsed_shape_iter, None)
++
++            key = (part_name, shape_idx)
++            kept_shapes.add(key)
++            shape_name = f"{part_name}_shape_{shape_idx}"
++            shape_obj = existing_shapes.get(key)
++            if shape_obj is None:
++                mesh = bpy.data.meshes.new(shape_name)
++                shape_obj = bpy.data.objects.new(shape_name, mesh)
++                shape_obj["mi_model_uid"] = model_uid
++                shape_obj["mi_model_role"] = "shape"
++                shape_obj["mi_part_name"] = part_name
++                shape_obj["mi_shape_index"] = shape_idx
++            else:
++                shape_obj.name = shape_name
++            _link_to_collection(shape_obj, coll)
++
++            if shape_obj.parent != part_obj:
++                shape_obj.parent = part_obj
++                shape_obj.matrix_parent_inverse = Matrix.Identity(4)
++            shape_obj.matrix_basis = Matrix.Identity(4)
++
++            shape_obj.hide_viewport = not (visible and shape_visible)
++            shape_obj.hide_render = not (visible and shape_visible)
++
++            if parsed_shape is not None and parsed_part is not None:
++                polys, tex_path = _build_shape_polys(
++                    parsed_shape,
++                    parsed_part,
++                    document.source_path,
++                    simplify_bends=bool(perf.viewport_simplify_bends),
++                )
++                mat_key = geo.MatKey(
++                    tex_path,
++                    parsed_shape.color_blend,
++                    parsed_shape.color_alpha,
++                    parsed_shape.color_emissive,
++                    parsed_shape.color_mix,
++                    parsed_shape.color_mix_percent,
++                    (0.0, 0.0, 0.0),
++                    False,
++                    cull=parsed_shape.hide_back,
++                )
++                mat = _get_or_create_material(
++                    mat_key,
++                    tex_path,
++                    use_cache=bool(perf.material_cache),
++                )
++                _populate_mesh_from_polys(shape_obj.data, polys, mat)
++            else:
++                shape_obj.data.clear_geometry()
++
++    # Clean up deleted shapes and parts
++    for key, obj in existing_shapes.items():
++        if key not in kept_shapes:
++            _remove_object(obj)
++    for part_name, obj in existing_parts.items():
++        if part_name not in kept_parts:
++            _remove_object(obj)
++
++    if not getattr(perf, "deferred_depsgraph", True) and hasattr(context, "view_layer"):
++        context.view_layer.update()
++
++    return root_obj
++
++
++def clear_model_from_blender(model_uid: str) -> int:
++    """Remove all Blender objects belonging to a model editing session."""
++    root_obj, parts, shapes = _find_session_objects(model_uid)
++    removed = 0
++    for obj in list(shapes.values()) + list(parts.values()):
++        _remove_object(obj)
++        removed += 1
++    if root_obj is not None:
++        _remove_object(root_obj)
++        removed += 1
++    return removed
++
++
++def select_part_in_blender(context, model_uid: str, part_name: str) -> None:
++    """Highlight the active part object in Blender's viewport/outliner."""
++    _root, parts, _shapes = _find_session_objects(model_uid)
++    target = parts.get(part_name)
++    if target is None:
++        return
++    view_layer = getattr(context, "view_layer", None)
++    for obj in bpy.data.objects:
++        if obj.get("mi_model_uid") == model_uid:
++            obj.select_set(obj == target)
++    if view_layer is not None and hasattr(view_layer, "objects"):
++        view_layer.objects.active = target
+diff --git a/mi_tools/blender/model_tools.py b/mi_tools/blender/model_tools.py
+index 6135953..8710401 100644
+--- a/mi_tools/blender/model_tools.py
++++ b/mi_tools/blender/model_tools.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import json
++import math
+ import bpy
+ from bpy.props import (
+     BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty,
+@@ -12,17 +13,54 @@ from bpy.types import Operator, Panel, PropertyGroup
+ from bpy_extras.io_utils import ExportHelper, ImportHelper
+ 
+ from ..features.models import ModelDocument
++from . import model_sync
++from . import performance
+ 
+ 
+-def _document(session):
+-    if not session.document_json:
+-        raise ValueError("Open a .mimodel file first")
+-    return ModelDocument.from_data(json.loads(session.document_json), session.filepath or None)
++_BEND_PART_ALIASES = {"top": "upper", "bottom": "lower"}
++_VALID_BEND_AXES = ("X", "Y", "Z", "XY", "XZ", "YZ", "XYZ")
++_DOC_CACHE: dict[str, tuple[str, ModelDocument]] = {}
+ 
+ 
+-def _store(session, document):
+-    session.document_json = document.to_json()
++def _document(session) -> ModelDocument:
++    raw = session.document_json
++    if not raw:
++        raise ValueError("Open a .mimodel file first")
++    key = getattr(session, "model_uid", "") or "__default__"
++    cached = _DOC_CACHE.get(key)
++    if cached is not None and cached[0] == raw:
++        return cached[1]
++    doc = ModelDocument.from_data(json.loads(raw), session.filepath or None)
++    _DOC_CACHE[key] = (raw, doc)
++    return doc
++
++
++def _store(session, document: ModelDocument) -> None:
++    raw = document.to_json()
++    session.document_json = raw
+     session.filepath = document.source_path or session.filepath
++    key = getattr(session, "model_uid", "") or "__default__"
++    _DOC_CACHE[key] = (raw, document)
++
++
++def _normalize_bend_axis(axis_list) -> str:
++    if isinstance(axis_list, str):
++        axis_list = [axis_list]
++    letters = []
++    for axis in ("x", "y", "z"):
++        if axis in (axis_list or ()):
++            letters.append(axis.upper())
++    joined = "".join(letters)
++    return joined if joined in _VALID_BEND_AXES else "X"
++
++
++def _normalize_bend_part(value: str | None) -> str:
++    if not value:
++        return "upper"
++    mapped = _BEND_PART_ALIASES.get(value, value)
++    if mapped in ("upper", "lower", "front", "back", "left", "right"):
++        return mapped
++    return "upper"
+ 
+ 
+ def _part_items(_self, context):
+@@ -46,15 +84,19 @@ def _sync_editor(session):
+             return
+         part = document.get_part(session.active_part)
+         session.part_position = part.get("position", (0.0, 0.0, 0.0))
+-        session.part_rotation = part.get("rotation", (0.0, 0.0, 0.0))
++        part_rot_deg = part.get("rotation", (0.0, 0.0, 0.0))
++        session.part_rotation = tuple(math.radians(float(a)) for a in part_rot_deg)
+         session.part_scale = part.get("scale", (1.0, 1.0, 1.0))
++        session.part_visible = part.get("visible", True) is not False
++
+         bend = part.get("bend") or {}
+         session.bend_enabled = bool(bend)
+-        session.bend_part = bend.get("part", "top")
++        session.bend_part = _normalize_bend_part(bend.get("part"))
+         session.bend_offset = float(bend.get("offset", 0.0))
+         session.bend_size_custom = bend.get("size") is not None
+         session.bend_size = float(bend.get("size") or 0.0)
+-        session.bend_axis = "".join(bend.get("axis", ["x"])) or "X"
++        session.bend_axis = _normalize_bend_axis(bend.get("axis", ["x"]))
++
+         shapes = part.get("shapes", [])
+         if shapes:
+             session.active_shape = min(max(session.active_shape, 0), len(shapes) - 1)
+@@ -63,9 +105,17 @@ def _sync_editor(session):
+             session.shape_from = shape.get("from", (-8.0, -8.0, -8.0))
+             session.shape_to = shape.get("to", (8.0, 8.0, 8.0))
+             session.shape_position = shape.get("position", (0.0, 0.0, 0.0))
+-            session.shape_rotation = shape.get("rotation", (0.0, 0.0, 0.0))
++            shape_rot_deg = shape.get("rotation", (0.0, 0.0, 0.0))
++            session.shape_rotation = tuple(math.radians(float(a)) for a in shape_rot_deg)
+             session.shape_scale = shape.get("scale", (1.0, 1.0, 1.0))
+             session.shape_uv = shape.get("uv", (0.0, 0.0))
++            session.shape_visible = shape.get("visible", True) is not False
++            session.shape_texture_mirror = bool(shape.get("texture_mirror", False))
++            session.shape_invert = bool(shape.get("invert", False))
++            session.shape_hide_back = bool(shape.get("hide_back", shape.get("hide_backface", False)))
++            session.shape_is_3d = bool(shape.get("3d", False))
++            session.shape_inflate = float(shape.get("inflate", 0.0) or 0.0)
++            session.shape_bend = shape.get("bend", True) is not False
+             texture = shape.get("texture", "")
+             _effective_texture, size = document.effective_texture(session.active_part, session.active_shape)
+         else:
+@@ -77,6 +127,13 @@ def _sync_editor(session):
+             session.shape_rotation = (0.0, 0.0, 0.0)
+             session.shape_scale = (1.0, 1.0, 1.0)
+             session.shape_uv = (0.0, 0.0)
++            session.shape_visible = True
++            session.shape_texture_mirror = False
++            session.shape_invert = False
++            session.shape_hide_back = False
++            session.shape_is_3d = False
++            session.shape_inflate = 0.0
++            session.shape_bend = True
+             texture = part.get("texture", "")
+             _effective_texture, size = document.effective_texture(session.active_part)
+         session.texture_path = texture or ""
+@@ -87,6 +144,7 @@ def _sync_editor(session):
+ 
+ 
+ class MIModelToolsSession(PropertyGroup):
++    model_uid: StringProperty(options={"HIDDEN"})
+     document_json: StringProperty(options={"HIDDEN"})
+     filepath: StringProperty(subtype="FILE_PATH")
+     active_part: EnumProperty(name="Active part", items=_part_items)
+@@ -98,6 +156,7 @@ class MIModelToolsSession(PropertyGroup):
+     part_position: FloatVectorProperty(name="Position", size=3, default=(0, 0, 0), subtype="TRANSLATION")
+     part_rotation: FloatVectorProperty(name="Rotation", size=3, default=(0, 0, 0), subtype="EULER")
+     part_scale: FloatVectorProperty(name="Scale", size=3, default=(1, 1, 1), min=-1000, max=1000)
++    part_visible: BoolProperty(name="Visible", default=True)
+ 
+     shape_type: EnumProperty(name="Shape type", items=(("block", "Block", ""), ("plane", "Plane", "")), default="block")
+     shape_from: FloatVectorProperty(name="From", size=3, default=(-8, -8, -8))
+@@ -106,15 +165,34 @@ class MIModelToolsSession(PropertyGroup):
+     shape_rotation: FloatVectorProperty(name="Rotation", size=3, default=(0, 0, 0), subtype="EULER")
+     shape_scale: FloatVectorProperty(name="Scale", size=3, default=(1, 1, 1), min=-1000, max=1000)
+     shape_uv: FloatVectorProperty(name="UV origin", size=2, default=(0, 0))
++    shape_visible: BoolProperty(name="Visible", default=True)
++    shape_texture_mirror: BoolProperty(name="Mirror UV", default=False)
++    shape_invert: BoolProperty(name="Invert Normals", default=False)
++    shape_hide_back: BoolProperty(name="Hide Backfaces", default=False)
++    shape_is_3d: BoolProperty(name="3D Plane", default=False)
++    shape_inflate: FloatProperty(name="Inflate", default=0.0)
++    shape_bend: BoolProperty(name="Enable Bend", default=True)
+ 
+     bend_enabled: BoolProperty(name="Enable bend", default=False)
+-    bend_part: EnumProperty(name="Bend side", items=tuple((v, v.title(), "") for v in ("top", "bottom", "front", "back", "left", "right")), default="top")
++    bend_part: EnumProperty(
++        name="Bend side",
++        items=tuple((v, v.title(), "") for v in ("upper", "lower", "front", "back", "left", "right")),
++        default="upper",
++    )
+     bend_offset: FloatProperty(name="Offset", default=0.0)
+     bend_size_custom: BoolProperty(name="Custom size", default=False)
+     bend_size: FloatProperty(name="Size", default=0.0, min=0.0)
+-    bend_axis: EnumProperty(name="Axis", items=tuple((v, v, "") for v in ("X", "Y", "Z", "XY", "XZ", "YZ", "XYZ")), default="X")
+-
+-    texture_target: EnumProperty(name="Apply to", items=(("model", "Model", "Set the model-wide texture"), ("part", "Part", "Set a texture override on the selected part"), ("shape", "Shape", "Set a texture override on the selected shape")), default="shape")
++    bend_axis: EnumProperty(name="Axis", items=tuple((v, v, "") for v in _VALID_BEND_AXES), default="X")
++
++    texture_target: EnumProperty(
++        name="Apply to",
++        items=(
++            ("model", "Model", "Set the model-wide texture"),
++            ("part", "Part", "Set a texture override on the selected part"),
++            ("shape", "Shape", "Set a texture override on the selected shape"),
++        ),
++        default="shape",
++    )
+     texture_path: StringProperty(name="Texture", subtype="FILE_PATH")
+     texture_width: FloatProperty(name="Texture width", default=64, min=1)
+     texture_height: FloatProperty(name="Texture height", default=64, min=1)
+@@ -123,7 +201,7 @@ class MIModelToolsSession(PropertyGroup):
+ class MIModel_OT_open(Operator, ImportHelper):
+     bl_idname = "mi_model.open"
+     bl_label = "Open Mine-imator Model"
+-    bl_description = "Load a native Mine-imator .mimodel document"
++    bl_description = "Load a native Mine-imator .mimodel document and build it in Blender"
+     filename_ext = ".mimodel"
+     filter_glob: StringProperty(default="*.mimodel", options={"HIDDEN"})
+ 
+@@ -131,12 +209,35 @@ class MIModel_OT_open(Operator, ImportHelper):
+         session = context.scene.mi_model_tools
+         try:
+             document = ModelDocument.load(self.filepath)
++            model_sync.ensure_model_uid(session)
+             session.filepath = document.source_path
+-            session.document_json = document.to_json()
++            _store(session, document)
+             session.active_part = document.part_names()[0] if document.part_names() else ""
+             session.active_shape = 0
+             _sync_editor(session)
+-            session.status = "Loaded " + document.name
++            model_sync.sync_model_to_blender(context, document, session, full_rebuild=True)
++            session.status = "Loaded " + (document.name or "model")
++            return {"FINISHED"}
++        except Exception as exc:
++            self.report({"ERROR"}, str(exc))
++            return {"CANCELLED"}
++
++
++class MIModel_OT_rebuild(Operator):
++    bl_idname = "mi_model.rebuild"
++    bl_label = "Rebuild Model"
++    bl_description = "Rebuild Blender geometry and hierarchy from the current .mimodel document"
++
++    @classmethod
++    def poll(cls, context):
++        return bool(context.scene.mi_model_tools.document_json)
++
++    def execute(self, context):
++        session = context.scene.mi_model_tools
++        try:
++            document = _document(session)
++            model_sync.sync_model_to_blender(context, document, session, full_rebuild=True)
++            session.status = "Rebuilt " + (document.name or "model")
+             return {"FINISHED"}
+         except Exception as exc:
+             self.report({"ERROR"}, str(exc))
+@@ -158,7 +259,7 @@ class MIModel_OT_save(Operator):
+             document = _document(session)
+             document.save()
+             _store(session, document)
+-            session.status = "Saved " + document.name
++            session.status = "Saved " + (document.name or "model")
+             return {"FINISHED"}
+         except Exception as exc:
+             self.report({"ERROR"}, str(exc))
+@@ -182,7 +283,7 @@ class MIModel_OT_save_as(Operator, ExportHelper):
+             document = _document(session)
+             document.save(self.filepath)
+             _store(session, document)
+-            session.status = "Saved " + document.name
++            session.status = "Saved " + (document.name or "model")
+             return {"FINISHED"}
+         except Exception as exc:
+             self.report({"ERROR"}, str(exc))
+@@ -199,6 +300,8 @@ class MIModel_OT_select_part(Operator):
+         session.active_part = self.part_name
+         session.active_shape = 0
+         _sync_editor(session)
++        if getattr(session, "model_uid", ""):
++            model_sync.select_part_in_blender(context, session.model_uid, self.part_name)
+         return {"FINISHED"}
+ 
+ 
+@@ -221,6 +324,7 @@ class MIModel_OT_add_part(Operator):
+             session.active_part = self.name
+             session.active_shape = 0
+             _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Added part " + self.name
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -228,6 +332,36 @@ class MIModel_OT_add_part(Operator):
+             return {"CANCELLED"}
+ 
+ 
++class MIModel_OT_rename_part(Operator):
++    bl_idname = "mi_model.rename_part"
++    bl_label = "Rename Part"
++    new_name: StringProperty(name="New name", default="")
++
++    @classmethod
++    def poll(cls, context):
++        return bool(context.scene.mi_model_tools.active_part)
++
++    def invoke(self, context, _event):
++        self.new_name = context.scene.mi_model_tools.active_part
++        return context.window_manager.invoke_props_dialog(self)
++
++    def execute(self, context):
++        session = context.scene.mi_model_tools
++        try:
++            document = _document(session)
++            old_name = session.active_part
++            renamed = document.rename_part(old_name, self.new_name.strip())
++            _store(session, document)
++            session.active_part = renamed
++            _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session, full_rebuild=True)
++            session.status = f"Renamed {old_name} to {renamed}"
++            return {"FINISHED"}
++        except Exception as exc:
++            self.report({"ERROR"}, str(exc))
++            return {"CANCELLED"}
++
++
+ class MIModel_OT_delete_part(Operator):
+     bl_idname = "mi_model.delete_part"
+     bl_label = "Delete Part"
+@@ -251,6 +385,7 @@ class MIModel_OT_delete_part(Operator):
+             session.active_part = names[0] if names else ""
+             session.active_shape = 0
+             _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Deleted part " + old
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -277,6 +412,7 @@ class MIModel_OT_reparent_part(Operator):
+             document.reparent_part(session.active_part, self.parent.strip() or None)
+             _store(session, document)
+             _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Reparented " + session.active_part
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -295,6 +431,7 @@ class MIModel_OT_select_shape(Operator):
+         _sync_editor(session)
+         return {"FINISHED"}
+ 
++
+ class MIModel_OT_add_shape(Operator):
+     bl_idname = "mi_model.add_shape"
+     bl_label = "Add Shape"
+@@ -311,6 +448,7 @@ class MIModel_OT_add_shape(Operator):
+             _store(session, document)
+             session.active_shape = index
+             _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Added " + session.shape_type + " shape"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -340,6 +478,7 @@ class MIModel_OT_delete_shape(Operator):
+             _store(session, document)
+             session.active_shape = 0
+             _sync_editor(session)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Deleted shape"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -355,9 +494,16 @@ class MIModel_OT_apply_part(Operator):
+         session = context.scene.mi_model_tools
+         try:
+             document = _document(session)
+-            document.set_transform(session.active_part, position=session.part_position,
+-                                   rotation=session.part_rotation, scale=session.part_scale)
++            rot_deg = tuple(math.degrees(float(a)) for a in session.part_rotation)
++            document.set_transform(
++                session.active_part,
++                position=session.part_position,
++                rotation=rot_deg,
++                scale=session.part_scale,
++            )
++            document.set_visible(session.active_part, session.part_visible)
+             _store(session, document)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Applied part transform"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -375,13 +521,31 @@ class MIModel_OT_apply_shape(Operator):
+             document = _document(session)
+             document.update_shape(session.active_part, session.active_shape, {
+                 "type": session.shape_type,
+-                "from": list(session.shape_from), "to": list(session.shape_to),
++                "from": list(session.shape_from),
++                "to": list(session.shape_to),
+             })
+-            document.set_transform(session.active_part, shape_index=session.active_shape,
+-                                   position=session.shape_position, rotation=session.shape_rotation,
+-                                   scale=session.shape_scale)
++            rot_deg = tuple(math.degrees(float(a)) for a in session.shape_rotation)
++            document.set_transform(
++                session.active_part,
++                shape_index=session.active_shape,
++                position=session.shape_position,
++                rotation=rot_deg,
++                scale=session.shape_scale,
++            )
+             document.set_uv(session.active_part, session.active_shape, session.shape_uv)
++            document.set_visible(session.active_part, session.shape_visible, shape_index=session.active_shape)
++            document.set_shape_flags(
++                session.active_part,
++                session.active_shape,
++                texture_mirror=session.shape_texture_mirror,
++                invert=session.shape_invert,
++                hide_back=session.shape_hide_back,
++                is_3d=session.shape_is_3d,
++                inflate=session.shape_inflate,
++                bend=session.shape_bend,
++            )
+             _store(session, document)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Applied shape properties"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -407,6 +571,7 @@ class MIModel_OT_apply_bend(Operator):
+                 }
+             document.set_bend(session.active_part, bend)
+             _store(session, document)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Applied bend settings"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -426,13 +591,20 @@ class MIModel_OT_apply_texture(Operator):
+             if session.texture_target == "model":
+                 document.set_model_texture(path, texture_size=(session.texture_width, session.texture_height))
+             elif session.texture_target == "shape":
+-                document.set_texture(session.active_part, path,
+-                                     texture_size=(session.texture_width, session.texture_height),
+-                                     shape_index=session.active_shape)
++                document.set_texture(
++                    session.active_part,
++                    path,
++                    texture_size=(session.texture_width, session.texture_height),
++                    shape_index=session.active_shape,
++                )
+             else:
+-                document.set_texture(session.active_part, path,
+-                                     texture_size=(session.texture_width, session.texture_height))
++                document.set_texture(
++                    session.active_part,
++                    path,
++                    texture_size=(session.texture_width, session.texture_height),
++                )
+             _store(session, document)
++            model_sync.sync_model_to_blender(context, document, session)
+             session.status = "Applied texture override"
+             return {"FINISHED"}
+         except Exception as exc:
+@@ -445,8 +617,12 @@ def _draw_part_tree(layout, parts, active):
+         if not isinstance(part, dict):
+             continue
+         row = layout.row(align=True)
+-        op = row.operator("mi_model.select_part", text=part.get("name", "Unnamed"),
+-                          icon="OUTLINER_OB_MESH", depress=part.get("name") == active)
++        op = row.operator(
++            "mi_model.select_part",
++            text=part.get("name", "Unnamed"),
++            icon="OUTLINER_OB_MESH",
++            depress=part.get("name") == active,
++        )
+         op.part_name = part.get("name", "")
+         children = part.get("parts", [])
+         if children:
+@@ -469,6 +645,7 @@ class MIModel_PT_tools(Panel):
+         row.operator("mi_model.open", text="Open", icon="FILE_FOLDER")
+         row.operator("mi_model.save", text="Save", icon="FILE_TICK")
+         row.operator("mi_model.save_as", text="Save As", icon="SAVE")
++        row.operator("mi_model.rebuild", text="", icon="FILE_REFRESH")
+         layout.label(text=session.status, icon="INFO")
+         if not session.document_json:
+             layout.label(text="Open a .mimodel file to edit its native hierarchy.", icon="OUTLINER")
+@@ -481,9 +658,10 @@ class MIModel_PT_tools(Panel):
+         layout.label(text=document.name or "Untitled model", icon="OBJECT_DATA")
+         hierarchy = layout.box()
+         hierarchy.label(text="Model hierarchy", icon="OUTLINER")
+-        _draw_part_tree(hierarchy, document.data.get("parts", []), session.active_part)
++        _draw_part_tree(hierarchy, document.to_data().get("parts", []), session.active_part)
+         row = hierarchy.row(align=True)
+         row.operator("mi_model.add_part", text="Add Part", icon="ADD")
++        row.operator("mi_model.rename_part", text="Rename", icon="GREASEPENCIL")
+         row.operator("mi_model.delete_part", text="Delete", icon="REMOVE")
+         hierarchy.operator("mi_model.reparent_part", text="Reparent Selected", icon="CONSTRAINT")
+ 
+@@ -492,6 +670,7 @@ class MIModel_PT_tools(Panel):
+         part = document.get_part(session.active_part)
+         box = layout.box()
+         box.label(text="Part: " + session.active_part, icon="EMPTY_AXIS")
++        box.prop(session, "part_visible")
+         box.prop(session, "part_position")
+         box.prop(session, "part_rotation")
+         box.prop(session, "part_scale")
+@@ -518,15 +697,28 @@ class MIModel_PT_tools(Panel):
+         if shape_list:
+             for index, shape in enumerate(shape_list):
+                 row = shapes.row(align=True)
+-                op = row.operator("mi_model.select_shape", text="Shape %d - %s" % (index, shape.get("type", "unknown")),
+-                                  icon="MESH_CUBE", depress=index == session.active_shape)
++                op = row.operator(
++                    "mi_model.select_shape",
++                    text="Shape %d - %s" % (index, shape.get("type", "unknown")),
++                    icon="MESH_CUBE",
++                    depress=index == session.active_shape,
++                )
+                 op.index = index
++            shapes.prop(session, "shape_visible")
+             shapes.prop(session, "shape_from")
+             shapes.prop(session, "shape_to")
+             shapes.prop(session, "shape_position")
+             shapes.prop(session, "shape_rotation")
+             shapes.prop(session, "shape_scale")
+             shapes.prop(session, "shape_uv")
++            flags = shapes.grid_flow(columns=2, align=True)
++            flags.prop(session, "shape_texture_mirror")
++            flags.prop(session, "shape_invert")
++            flags.prop(session, "shape_hide_back")
++            flags.prop(session, "shape_bend")
++            if session.shape_type == "plane":
++                flags.prop(session, "shape_is_3d")
++            shapes.prop(session, "shape_inflate")
+             shapes.operator("mi_model.apply_shape", icon="CHECKMARK")
+             shapes.operator("mi_model.delete_shape", icon="REMOVE")
+ 
+@@ -544,10 +736,12 @@ class MIModel_PT_tools(Panel):
+ CLASSES = (
+     MIModelToolsSession,
+     MIModel_OT_open,
++    MIModel_OT_rebuild,
+     MIModel_OT_save,
+     MIModel_OT_save_as,
+     MIModel_OT_select_part,
+     MIModel_OT_add_part,
++    MIModel_OT_rename_part,
+     MIModel_OT_delete_part,
+     MIModel_OT_reparent_part,
+     MIModel_OT_add_shape,
+@@ -562,13 +756,16 @@ CLASSES = (
+ 
+ 
+ def register():
++    performance.register()
+     for cls in CLASSES:
+         bpy.utils.register_class(cls)
+     bpy.types.Scene.mi_model_tools = bpy.props.PointerProperty(type=MIModelToolsSession)
+ 
+ 
+ def unregister():
++    _DOC_CACHE.clear()
+     if hasattr(bpy.types.Scene, "mi_model_tools"):
+         del bpy.types.Scene.mi_model_tools
+     for cls in reversed(CLASSES):
+         bpy.utils.unregister_class(cls)
++    performance.unregister()
+diff --git a/mi_tools/blender/performance/__init__.py b/mi_tools/blender/performance/__init__.py
+index c53abe8..a5ab999 100644
+--- a/mi_tools/blender/performance/__init__.py
++++ b/mi_tools/blender/performance/__init__.py
+@@ -1 +1,17 @@
+ """Optional performance controls that preserve scene fidelity."""
++
++from .settings import (
++    MIPerformanceSettings,
++    MIPerformance_PT_panel,
++    get_performance_settings,
++    register,
++    unregister,
++)
++
++__all__ = (
++    "MIPerformanceSettings",
++    "MIPerformance_PT_panel",
++    "get_performance_settings",
++    "register",
++    "unregister",
++)
+diff --git a/mi_tools/blender/performance/settings.py b/mi_tools/blender/performance/settings.py
+new file mode 100644
+index 0000000..c87d011
+--- /dev/null
++++ b/mi_tools/blender/performance/settings.py
+@@ -0,0 +1,141 @@
++"""Configurable performance settings for MI Tools that preserve fidelity by default."""
++
++from __future__ import annotations
++
++import bpy
++from bpy.props import BoolProperty, EnumProperty, FloatProperty
++from bpy.types import Panel, PropertyGroup
++
++
++_PRESET_VALUES = {
++    "HIGH_FIDELITY": {
++        "material_cache": True,
++        "viewport_simplify_bends": False,
++        "skip_hidden_on_import": False,
++        "curve_opt_tolerance": 0.001,
++        "deferred_depsgraph": True,
++    },
++    "BALANCED": {
++        "material_cache": True,
++        "viewport_simplify_bends": False,
++        "skip_hidden_on_import": True,
++        "curve_opt_tolerance": 0.002,
++        "deferred_depsgraph": True,
++    },
++    "FAST_VIEWPORT": {
++        "material_cache": True,
++        "viewport_simplify_bends": True,
++        "skip_hidden_on_import": True,
++        "curve_opt_tolerance": 0.005,
++        "deferred_depsgraph": True,
++    },
++}
++
++
++def _on_preset_update(self, _context):
++    values = _PRESET_VALUES.get(self.preset)
++    if not values:
++        return
++    for key, val in values.items():
++        if getattr(self, key) != val:
++            setattr(self, key, val)
++
++
++class MIPerformanceSettings(PropertyGroup):
++    preset: EnumProperty(
++        name="Preset",
++        description="Performance vs. fidelity preset (High Fidelity is default)",
++        items=(
++            ("HIGH_FIDELITY", "High Fidelity", "Full Mine-imator detail, rigs, materials, and hidden objects"),
++            ("BALANCED", "Balanced", "Skip hidden objects on import while keeping full geometry and materials"),
++            ("FAST_VIEWPORT", "Fast Viewport", "Lower live bend subdivision in editor and skip hidden objects on import"),
++        ),
++        default="HIGH_FIDELITY",
++        update=_on_preset_update,
++    )
++    material_cache: BoolProperty(
++        name="Cache Materials",
++        description="Reuse identical Mine-imator materials instead of creating duplicates",
++        default=True,
++    )
++    viewport_simplify_bends: BoolProperty(
++        name="Simplify Editor Bends",
++        description="Use coarser bend subdivision during live .mimodel editing (saved .mimodel is unaffected)",
++        default=False,
++    )
++    skip_hidden_on_import: BoolProperty(
++        name="Skip Hidden Objects",
++        description="Omit non-animated hidden timelines during project import to reduce object count",
++        default=False,
++    )
++    curve_opt_tolerance: FloatProperty(
++        name="Curve Simplify Tolerance",
++        description="Error tolerance for removing redundant baked animation samples (0 = lossless)",
++        default=0.001,
++        min=0.0,
++        max=0.1,
++        precision=4,
++    )
++    deferred_depsgraph: BoolProperty(
++        name="Batch Depsgraph Updates",
++        description="Defer Blender view-layer updates until hierarchy/mesh batches finish",
++        default=True,
++    )
++
++
++def get_performance_settings(scene):
++    """Return the scene's MIPerformanceSettings or a safe default dict-like object."""
++    perf = getattr(scene, "mi_performance", None) if scene is not None else None
++    if perf is not None:
++        return perf
++    return type("DefaultPerf", (), {
++        "preset": "HIGH_FIDELITY",
++        "material_cache": True,
++        "viewport_simplify_bends": False,
++        "skip_hidden_on_import": False,
++        "curve_opt_tolerance": 0.001,
++        "deferred_depsgraph": True,
++    })()
++
++
++class MIPerformance_PT_panel(Panel):
++    bl_label = "Performance"
++    bl_idname = "MI_PERFORMANCE_PT_panel"
++    bl_space_type = "VIEW_3D"
++    bl_region_type = "UI"
++    bl_category = "MI Tools"
++    bl_options = {"DEFAULT_CLOSED"}
++
++    def draw(self, context):
++        layout = self.layout
++        perf = getattr(context.scene, "mi_performance", None)
++        if perf is None:
++            return
++        layout.prop(perf, "preset")
++        col = layout.column(align=True)
++        col.prop(perf, "material_cache")
++        col.prop(perf, "deferred_depsgraph")
++        col.prop(perf, "viewport_simplify_bends")
++        col.prop(perf, "skip_hidden_on_import")
++        col.prop(perf, "curve_opt_tolerance")
++        if perf.viewport_simplify_bends or perf.skip_hidden_on_import:
++            layout.label(text="Trade-off active; saved .mimodel data is untouched.", icon="INFO")
++
++
++CLASSES = (
++    MIPerformanceSettings,
++    MIPerformance_PT_panel,
++)
++
++
++def register():
++    for cls in CLASSES:
++        bpy.utils.register_class(cls)
++    bpy.types.Scene.mi_performance = bpy.props.PointerProperty(type=MIPerformanceSettings)
++
++
++def unregister():
++    if hasattr(bpy.types.Scene, "mi_performance"):
++        del bpy.types.Scene.mi_performance
++    for cls in reversed(CLASSES):
++        bpy.utils.unregister_class(cls)
+diff --git a/mi_tools/features/models.py b/mi_tools/features/models.py
+index 8d1b204..a8ce611 100644
+--- a/mi_tools/features/models.py
++++ b/mi_tools/features/models.py
+@@ -18,7 +18,9 @@ from typing import Any
+ from ..core import model_geometry
+ 
+ 
+-PART_BEND_AXES = ("top", "bottom", "front", "back", "left", "right")
++PART_BEND_AXES = ("upper", "lower", "front", "back", "left", "right")
++PART_BEND_ALIASES = ("top", "bottom")
++VALID_BEND_PARTS = PART_BEND_AXES + PART_BEND_ALIASES
+ SHAPE_TYPES = ("block", "plane")
+ _MISSING = object()
+ 
+@@ -225,6 +227,17 @@ class ModelDocument:
+                 raise IndexError("Part insertion index is out of range")
+             new_siblings.insert(index, part)
+ 
++    def rename_part(self, old_name: str, new_name: str) -> str:
++        if not isinstance(new_name, str) or not new_name.strip():
++            raise ValueError("Part name must be a non-empty string")
++        part, _parent = self._find_part_entry(old_name)
++        if new_name == old_name:
++            return new_name
++        if new_name in self.part_names():
++            raise ValueError("A part named %r already exists" % new_name)
++        part["name"] = new_name
++        return new_name
++
+     # -- shape editing -----------------------------------------------------
+ 
+     def _find_shape(self, part_name: str, shape_index: int) -> tuple[dict[str, Any], dict[str, Any]]:
+@@ -315,7 +328,7 @@ class ModelDocument:
+             raise TypeError("Bend settings must be a dictionary or None")
+         result = copy.deepcopy(bend)
+         axis = result.get("part")
+-        if axis not in PART_BEND_AXES:
++        if axis not in VALID_BEND_PARTS:
+             raise ValueError("Bend part must be one of: %s" % ", ".join(PART_BEND_AXES))
+         if ("offset" not in result or isinstance(result["offset"], bool)
+                 or not isinstance(result["offset"], (int, float))
+@@ -392,6 +405,113 @@ class ModelDocument:
+     def set_floor_box_uvs(self, enabled: bool) -> None:
+         self._data["floor_box_uvs"] = bool(enabled)
+ 
++    def set_model_scale(self, scale: Any) -> None:
++        vector = _vector(scale, 3, "Model scale")
++        if any(abs(component) < 1e-12 for component in vector):
++            raise ValueError("Scale components must be non-zero")
++        if vector == [1.0, 1.0, 1.0]:
++            self._data.pop("scale", None)
++        else:
++            self._data["scale"] = vector
++
++    def set_visible(self, target: str, visible: bool, *, shape_index: int | None = None) -> None:
++        if shape_index is None:
++            item, _parent = self._find_part_entry(target)
++        else:
++            _part, item = self._find_shape(target, shape_index)
++        if visible:
++            item.pop("visible", None)
++        else:
++            item["visible"] = False
++
++    def set_shape_flags(
++        self,
++        part_name: str,
++        shape_index: int,
++        *,
++        texture_mirror: Any = _MISSING,
++        invert: Any = _MISSING,
++        hide_front: Any = _MISSING,
++        hide_back: Any = _MISSING,
++        face_camera: Any = _MISSING,
++        is_3d: Any = _MISSING,
++        inflate: Any = _MISSING,
++        bend: Any = _MISSING,
++        use_model_color: Any = _MISSING,
++    ) -> None:
++        _part, shape = self._find_shape(part_name, shape_index)
++        bool_fields = (
++            ("texture_mirror", texture_mirror, False),
++            ("invert", invert, False),
++            ("hide_front", hide_front, False),
++            ("hide_back", hide_back, False),
++            ("face_camera", face_camera, False),
++            ("3d", is_3d, False),
++            ("bend", bend, True),
++            ("use_model_color", use_model_color, False),
++        )
++        for key, value, default in bool_fields:
++            if value is _MISSING:
++                continue
++            flag = bool(value)
++            if flag == default:
++                shape.pop(key, None)
++            else:
++                shape[key] = flag
++        if inflate is not _MISSING:
++            if isinstance(inflate, bool) or not isinstance(inflate, (int, float)) or not math.isfinite(float(inflate)):
++                raise ValueError("Shape inflate must be a finite number")
++            val = float(inflate)
++            if abs(val) < 1e-12:
++                shape.pop("inflate", None)
++            else:
++                shape["inflate"] = val
++
++    def effective_color(self, part_name: str, shape_index: int | None = None) -> dict[str, Any]:
++        """Resolve inherited color_blend, color_alpha, color_emissive, color_mix, color_mix_percent."""
++        chain = []
++        part, parent = self._find_part_entry(part_name)
++        chain.append(part)
++        while parent is not None:
++            chain.append(parent)
++            _unused, parent = self._find_part_entry(parent["name"])
++        nodes = list(reversed(chain))
++        if shape_index is not None:
++            _owner, shape = self._find_shape(part_name, shape_index)
++            nodes.append(shape)
++
++        blend = (1.0, 1.0, 1.0)
++        alpha = 1.0
++        emissive = 0.0
++        mix = (0.0, 0.0, 0.0)
++        mix_percent = 0.0
++        for node in nodes:
++            inherit = node.get("color_inherit", True) is not False
++            node_blend = model_geometry.parse_color(node.get("color_blend"), (1.0, 1.0, 1.0))
++            node_alpha = float(node.get("color_alpha", 1.0) if node.get("color_alpha") is not None else 1.0)
++            node_emissive = float(node.get("color_emissive", node.get("color_brightness", 0.0)) or 0.0)
++            node_mix = model_geometry.parse_color(node.get("color_mix"), (0.0, 0.0, 0.0))
++            node_mix_pct = float(node.get("color_mix_percent", 0.0) or 0.0)
++            if inherit:
++                blend = (blend[0] * node_blend[0], blend[1] * node_blend[1], blend[2] * node_blend[2])
++                alpha *= node_alpha
++                emissive = min(1.0, max(0.0, emissive + node_emissive))
++                mix = (min(1.0, mix[0] + node_mix[0]), min(1.0, mix[1] + node_mix[1]), min(1.0, mix[2] + node_mix[2]))
++                mix_percent = min(1.0, max(0.0, mix_percent + node_mix_pct))
++            else:
++                blend = node_blend
++                alpha = node_alpha
++                emissive = min(1.0, max(0.0, node_emissive))
++                mix = node_mix
++                mix_percent = min(1.0, max(0.0, node_mix_pct))
++        return {
++            "color_blend": blend,
++            "color_alpha": alpha,
++            "color_emissive": emissive,
++            "color_mix": mix,
++            "color_mix_percent": mix_percent,
++        }
++
+     def validate(self) -> tuple[str, ...]:
+         """Return structural validation errors without modifying the document."""
+         errors = []
+diff --git a/tests/test_mi_tools_blender_sync.py b/tests/test_mi_tools_blender_sync.py
+new file mode 100644
+index 0000000..c41b6b7
+--- /dev/null
++++ b/tests/test_mi_tools_blender_sync.py
+@@ -0,0 +1,427 @@
++"""Headless Python unit tests for MI Tools Blender sync, editor sync, and bend parity."""
++
++import json
++import math
++import pathlib
++import sys
++import types
++import unittest
++from importlib import import_module
++
++
++def _install_fake_blender():
++    """Create a minimal in-memory bpy + mathutils mock for headless unit tests."""
++
++    class _FakeMatrix:
++        def __init__(self, rows=None):
++            if rows is None:
++                self.rows = [
++                    [1.0, 0.0, 0.0, 0.0],
++                    [0.0, 1.0, 0.0, 0.0],
++                    [0.0, 0.0, 1.0, 0.0],
++                    [0.0, 0.0, 0.0, 1.0],
++                ]
++            else:
++                self.rows = [list(r) for r in rows]
++
++        @classmethod
++        def Identity(cls, size=4):
++            return cls()
++
++        @classmethod
++        def Diagonal(cls, diag):
++            m = [[0.0] * 4 for _ in range(4)]
++            for i, v in enumerate(diag):
++                m[i][i] = float(v)
++            return cls(m)
++
++        def __matmul__(self, other):
++            out = [[0.0] * 4 for _ in range(4)]
++            for i in range(4):
++                for j in range(4):
++                    out[i][j] = sum(self.rows[i][k] * other.rows[k][j] for k in range(4))
++            return _FakeMatrix(out)
++
++        def __getitem__(self, idx):
++            return self.rows[idx]
++
++        def copy(self):
++            return _FakeMatrix(self.rows)
++
++    class _FakeVector:
++        def __init__(self, v):
++            self.v = tuple(v)
++
++    class _FakeCollectionList(list):
++        def get(self, name):
++            for item in self:
++                if getattr(item, "name", None) == name:
++                    return item
++            return None
++
++        def new(self, name, *args):
++            raise NotImplementedError
++
++        def link(self, obj):
++            if obj not in self:
++                self.append(obj)
++
++        def remove(self, obj, do_unlink=False):
++            if obj in self:
++                list.remove(self, obj)
++
++    class _FakeObject(dict):
++        def __init__(self, name, data=None):
++            super().__init__()
++            self.name = name
++            self.data = data
++            self.parent = None
++            self.matrix_parent_inverse = _FakeMatrix.Identity(4)
++            self.matrix_basis = _FakeMatrix.Identity(4)
++            self.hide_viewport = False
++            self.hide_render = False
++            self.empty_display_type = "PLAIN_AXES"
++            self.empty_display_size = 1.0
++            self.selected = False
++            if data is not None and hasattr(data, "users"):
++                data.users += 1
++
++        def select_set(self, val):
++            self.selected = bool(val)
++
++    class _FakeUVLoopData(list):
++        def foreach_set(self, attr, seq):
++            self[:] = list(seq)
++
++    class _FakeUVLayer:
++        def __init__(self, name):
++            self.name = name
++            self.data = _FakeUVLoopData()
++
++    class _FakeUVLayers(list):
++        def get(self, name):
++            for item in self:
++                if item.name == name:
++                    return item
++            return None
++
++        def new(self, name="UVMap"):
++            layer = _FakeUVLayer(name)
++            self.append(layer)
++            return layer
++
++    class _FakePolygons(list):
++        def foreach_set(self, attr, seq):
++            pass
++
++    class _FakeMesh:
++        def __init__(self, name):
++            self.name = name
++            self.users = 0
++            self.verts = []
++            self.faces = []
++            self.uv_layers = _FakeUVLayers()
++            self.materials = _FakeCollectionList()
++            self.polygons = _FakePolygons()
++
++        def clear_geometry(self):
++            self.verts = []
++            self.faces = []
++
++        def from_pydata(self, verts, edges, faces):
++            self.verts = list(verts)
++            self.faces = list(faces)
++
++        def update(self):
++            pass
++
++    class _FakeNodeInput:
++        def __init__(self, name):
++            self.name = name
++            self.default_value = None
++
++    class _FakeNodeOutput:
++        def __init__(self, name):
++            self.name = name
++
++    class _FakeNode:
++        def __init__(self, ntype):
++            self.type = ntype
++            self.location = (0, 0)
++            self.data_type = "RGBA"
++            self.blend_type = "MIX"
++            self.operation = "MULTIPLY"
++            self.image = None
++            self.interpolation = "Linear"
++            self.extension = "REPEAT"
++            self.inputs = {
++                "Base Color": _FakeNodeInput("Base Color"),
++                "Alpha": _FakeNodeInput("Alpha"),
++                "Roughness": _FakeNodeInput("Roughness"),
++                "Emission Color": _FakeNodeInput("Emission Color"),
++                "Emission Strength": _FakeNodeInput("Emission Strength"),
++                "Factor": _FakeNodeInput("Factor"),
++                "A": _FakeNodeInput("A"),
++                "B": _FakeNodeInput("B"),
++                0: _FakeNodeInput("0"),
++                1: _FakeNodeInput("1"),
++            }
++            self.outputs = {
++                "Color": _FakeNodeOutput("Color"),
++                "Alpha": _FakeNodeOutput("Alpha"),
++                "Result": _FakeNodeOutput("Result"),
++                "Value": _FakeNodeOutput("Value"),
++                0: _FakeNodeOutput("0"),
++            }
++
++    class _FakeNodeTree:
++        def __init__(self):
++            self.nodes = _FakeNodeList()
++            self.links = _FakeLinkList()
++
++    class _FakeNodeList(list):
++        def new(self, ntype):
++            node = _FakeNode(ntype)
++            self.append(node)
++            return node
++
++    class _FakeLinkList(list):
++        def new(self, src, dst):
++            self.append((src, dst))
++
++    class _FakeMaterial:
++        def __init__(self, name):
++            self.name = name
++            self.use_nodes = True
++            self.surface_render_method = "DITHERED"
++            self.blend_method = "HASHED"
++            self.show_transparent_back = True
++            self.use_backface_culling = False
++            self.diffuse_color = (1, 1, 1, 1)
++            self.node_tree = _FakeNodeTree()
++
++    class _FakeCollection:
++        def __init__(self, name):
++            self.name = name
++            self.objects = _FakeCollectionList()
++            self.children = _FakeCollectionList()
++
++    class _FakeObjects(_FakeCollectionList):
++        def new(self, name, data):
++            obj = _FakeObject(name, data)
++            self.append(obj)
++            return obj
++
++    class _FakeMeshes(_FakeCollectionList):
++        def new(self, name):
++            mesh = _FakeMesh(name)
++            self.append(mesh)
++            return mesh
++
++    class _FakeMaterials(_FakeCollectionList):
++        def new(self, name):
++            mat = _FakeMaterial(name)
++            self.append(mat)
++            return mat
++
++    class _FakeCollections(_FakeCollectionList):
++        def new(self, name):
++            coll = _FakeCollection(name)
++            self.append(coll)
++            return coll
++
++    class _FakeImages(_FakeCollectionList):
++        def load(self, filepath, check_existing=True):
++            return None
++
++    fake_bpy = types.ModuleType("bpy")
++    fake_bpy.data = types.SimpleNamespace(
++        objects=_FakeObjects(),
++        meshes=_FakeMeshes(),
++        materials=_FakeMaterials(),
++        collections=_FakeCollections(),
++        images=_FakeImages(),
++    )
++    fake_bpy.types = types.SimpleNamespace(
++        Mesh=_FakeMesh,
++        Object=_FakeObject,
++        Material=_FakeMaterial,
++        Collection=_FakeCollection,
++        Operator=type("Operator", (), {}),
++        Panel=type("Panel", (), {}),
++        PropertyGroup=type("PropertyGroup", (), {}),
++        Scene=type("Scene", (), {}),
++    )
++    fake_bpy.props = types.SimpleNamespace(
++        BoolProperty=lambda **kw: None,
++        EnumProperty=lambda **kw: None,
++        FloatProperty=lambda **kw: None,
++        FloatVectorProperty=lambda **kw: None,
++        IntProperty=lambda **kw: None,
++        PointerProperty=lambda **kw: None,
++        StringProperty=lambda **kw: None,
++    )
++    fake_bpy.path = types.SimpleNamespace(abspath=lambda p: p)
++    fake_bpy.utils = types.SimpleNamespace(register_class=lambda c: None, unregister_class=lambda c: None)
++
++    fake_bpy_extras = types.ModuleType("bpy_extras")
++    fake_io_utils = types.ModuleType("bpy_extras.io_utils")
++    fake_io_utils.ExportHelper = type("ExportHelper", (), {})
++    fake_io_utils.ImportHelper = type("ImportHelper", (), {})
++    fake_bpy_extras.io_utils = fake_io_utils
++
++    fake_mathutils = types.ModuleType("mathutils")
++    fake_mathutils.Matrix = _FakeMatrix
++    fake_mathutils.Vector = _FakeVector
++    fake_mathutils.Euler = lambda *a, **kw: None
++
++    return fake_bpy, fake_bpy_extras, fake_io_utils, fake_mathutils
++
++
++class BlenderSyncTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls._saved_modules = {
++            name: sys.modules.get(name)
++            for name in ("bpy", "bpy.props", "bpy.types", "bpy_extras", "bpy_extras.io_utils", "mathutils")
++        }
++        fake_bpy, fake_bpy_extras, fake_io_utils, fake_mathutils = _install_fake_blender()
++        sys.modules["bpy"] = fake_bpy
++        sys.modules["bpy.props"] = fake_bpy.props
++        sys.modules["bpy.types"] = fake_bpy.types
++        sys.modules["bpy_extras"] = fake_bpy_extras
++        sys.modules["bpy_extras.io_utils"] = fake_io_utils
++        sys.modules["mathutils"] = fake_mathutils
++
++        root = pathlib.Path(__file__).resolve().parents[1]
++        pkg_name = "_mi_tools_sync_test_pkg"
++        pkg = types.ModuleType(pkg_name)
++        pkg.__path__ = [str(root)]
++        sys.modules[pkg_name] = pkg
++
++        cls.bpy = fake_bpy
++        cls.ModelDocument = import_module(pkg_name + ".mi_tools.features").ModelDocument
++        cls.model_sync = import_module(pkg_name + ".mi_tools.blender.model_sync")
++        cls.model_tools = import_module(pkg_name + ".mi_tools.blender.model_tools")
++        cls.mi_geometry = import_module(pkg_name + ".mi_geometry")
++
++    @classmethod
++    def tearDownClass(cls):
++        for name, orig in cls._saved_modules.items():
++            if orig is None:
++                sys.modules.pop(name, None)
++            else:
++                sys.modules[name] = orig
++
++    def setUp(self):
++        self.bpy.data.objects.clear()
++        self.bpy.data.meshes.clear()
++        self.bpy.data.materials.clear()
++        self.bpy.data.collections.clear()
++        scene_coll = self.bpy.data.collections.new("Scene Collection")
++        self.context = types.SimpleNamespace(
++            scene=types.SimpleNamespace(collection=scene_coll),
++            view_layer=types.SimpleNamespace(objects=types.SimpleNamespace(active=None), update=lambda: None),
++        )
++        self.session = types.SimpleNamespace(model_uid="testuid1", filepath="", document_json="")
++        self.sample = {
++            "name": "Hero",
++            "texture_size": [64, 32],
++            "parts": [
++                {
++                    "name": "Root",
++                    "parts": [
++                        {
++                            "name": "Arm",
++                            "position": [4, 2, 0],
++                            "rotation": [0, 90, 0],
++                            "bend": {"part": "lower", "offset": 4, "axis": ["x"], "angle": [30]},
++                            "shapes": [
++                                {
++                                    "type": "block",
++                                    "from": [-2, -2, -6],
++                                    "to": [2, 2, 6],
++                                    "uv": [0, 16],
++                                }
++                            ],
++                        }
++                    ],
++                    "shapes": [],
++                }
++            ],
++        }
++
++    def test_sync_builds_hierarchy_and_updates_in_place(self):
++        doc = self.ModelDocument.from_data(self.sample)
++        root_obj = self.model_sync.sync_model_to_blender(self.context, doc, self.session)
++        self.assertEqual(root_obj.name, "Hero")
++        # Root empty + Root part + Arm part + Arm shape 0 = 4 objects
++        self.assertEqual(len(self.bpy.data.objects), 4)
++
++        arm_obj = next(o for o in self.bpy.data.objects if o.get("mi_part_name") == "Arm" and o.get("mi_model_role") == "part")
++        shape_obj = next(o for o in self.bpy.data.objects if o.get("mi_model_role") == "shape")
++        self.assertEqual(arm_obj.parent.name, "Root")
++        self.assertEqual(shape_obj.parent, arm_obj)
++        self.assertGreater(len(shape_obj.data.verts), 0)
++        self.assertGreater(len(shape_obj.data.faces), 0)
++        self.assertIsNotNone(shape_obj.data.uv_layers.get("UVMap"))
++
++        # Update transform & shape in place -> object identities must be preserved (no duplication)
++        doc.set_transform("Arm", position=[8, 0, 0])
++        doc.update_shape("Arm", 0, {"to": [4, 4, 8]})
++        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
++        self.assertEqual(len(self.bpy.data.objects), 4)
++        arm_after = next(o for o in self.bpy.data.objects if o.get("mi_part_name") == "Arm" and o.get("mi_model_role") == "part")
++        self.assertIs(arm_after, arm_obj)
++
++        # Delete part -> removes Arm and its shape
++        doc.delete_part("Arm", recursive=True)
++        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
++        self.assertEqual(len(self.bpy.data.objects), 2)
++
++        # Clear model -> removes remaining objects
++        removed = self.model_sync.clear_model_from_blender(self.session.model_uid)
++        self.assertEqual(removed, 2)
++        self.assertEqual(len(self.bpy.data.objects), 0)
++
++    def test_editor_sync_converts_degrees_to_radians_and_normalizes_bend(self):
++        doc = self.ModelDocument.from_data(self.sample)
++        session = types.SimpleNamespace(
++            model_uid="testuid2",
++            filepath="",
++            document_json=doc.to_json(),
++            active_part="Arm",
++            active_shape=0,
++            status="",
++        )
++        self.model_tools._sync_editor(session)
++        self.assertAlmostEqual(session.part_rotation[1], math.radians(90.0), places=5)
++        self.assertEqual(session.bend_part, "lower")
++        self.assertEqual(session.bend_axis, "X")
++        self.assertEqual(self.model_tools._normalize_bend_axis(["z", "x"]), "XZ")
++        self.model_tools._normalize_bend_part("top")
++        self.assertEqual(self.model_tools._normalize_bend_part("top"), "upper")
++        self.assertEqual(self.model_tools._normalize_bend_part("bottom"), "lower")
++
++    def test_geometry_handles_upper_lower_and_top_bottom_aliases(self):
++        for bend_part in ("upper", "lower", "top", "bottom"):
++            data = {
++                "name": "AliasTest",
++                "parts": [
++                    {
++                        "name": "Limb",
++                        "bend": {"part": bend_part, "offset": 4, "axis": ["x"], "angle": [30]},
++                        "shapes": [{"type": "block", "from": [-2, 0, -2], "to": [2, 12, 2], "uv": [0, 0]}],
++                    }
++                ],
++            }
++            mf = self.mi_geometry.ModelFile.load_data(data)
++            self.assertIsNotNone(mf.parts[0].bend)
++            polys = self.mi_geometry.gen_block(mf.parts[0].shapes[0])
++            axis, cuts, fn = mf.parts[0].shapes[0].transform((30.0, 0.0, 0.0), "realistic")
++            bent = self.mi_geometry.apply_transform(polys, axis, cuts, fn)
++            self.assertGreater(len(bent), 6)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_mi_tools_models.py b/tests/test_mi_tools_models.py
+index 8d3deaf..1781f48 100644
+--- a/tests/test_mi_tools_models.py
++++ b/tests/test_mi_tools_models.py
+@@ -158,6 +158,59 @@ class ModelDocumentTests(unittest.TestCase):
+         with self.assertRaisesRegex(ValueError, "destination"):
+             ModelDocument.from_data(self.sample).save()
+ 
++    def test_rename_part_visibility_flags_and_color_inheritance(self):
++        document = ModelDocument.from_data(self.sample)
++        document.rename_part("Body", "Torso")
++        self.assertIn("Torso", document.part_names())
++        self.assertNotIn("Body", document.part_names())
++        with self.assertRaisesRegex(ValueError, "already exists"):
++            document.rename_part("Torso", "Root")
++
++        document.set_visible("Torso", False)
++        self.assertFalse(document.get_part("Torso")["visible"])
++        document.set_visible("Torso", True)
++        self.assertNotIn("visible", document.get_part("Torso"))
++
++        document.set_visible("Torso", False, shape_index=0)
++        self.assertFalse(document.get_shape("Torso", 0)["visible"])
++        document.set_shape_flags(
++            "Torso", 0,
++            texture_mirror=True,
++            invert=True,
++            hide_back=True,
++            inflate=0.5,
++            bend=False,
++        )
++        shape = document.get_shape("Torso", 0)
++        self.assertTrue(shape["texture_mirror"])
++        self.assertTrue(shape["invert"])
++        self.assertTrue(shape["hide_back"])
++        self.assertEqual(shape["inflate"], 0.5)
++        self.assertFalse(shape["bend"])
++
++        document.set_bend("Torso", {"part": "upper", "offset": 4, "axis": ["x"], "angle": [15]})
++        self.assertEqual(document.get_part("Torso")["bend"]["part"], "upper")
++        document.set_bend("Torso", {"part": "lower", "offset": 2, "axis": ["z"], "angle": [10]})
++        self.assertEqual(document.get_part("Torso")["bend"]["part"], "lower")
++
++        document.set_model_scale([1.5, 1.5, 1.5])
++        self.assertEqual(document.to_data()["scale"], [1.5, 1.5, 1.5])
++        document.set_model_scale([1, 1, 1])
++        self.assertNotIn("scale", document.to_data())
++
++        color = document.effective_color("Torso", 0)
++        self.assertEqual(color["color_blend"], (1.0, 1.0, 1.0))
++        self.assertEqual(color["color_alpha"], 1.0)
++
++    def test_rejects_malformed_transforms_and_flags(self):
++        document = ModelDocument.from_data(self.sample)
++        with self.assertRaisesRegex(ValueError, "non-zero"):
++            document.set_transform("Body", scale=[1, 0, 1])
++        with self.assertRaisesRegex(ValueError, "finite"):
++            document.set_shape_flags("Body", 0, inflate=float("nan"))
++        with self.assertRaisesRegex(ValueError, "Bend part"):
++            document.set_bend("Body", {"part": "diagonal", "offset": 1, "axis": ["x"]})
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
