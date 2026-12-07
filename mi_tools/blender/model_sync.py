@@ -545,6 +545,8 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
         if part_name not in kept_parts:
             _remove_object(obj)
 
+    # When deferred, Blender evaluates the completed batch after the operator
+    # returns. When disabled, force a synchronous refresh before returning.
     if not getattr(perf, "deferred_depsgraph", True) and hasattr(context, "view_layer"):
         context.view_layer.update()
 

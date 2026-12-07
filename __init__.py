@@ -572,7 +572,7 @@ class MIBRIDGE_PG_settings(PropertyGroup):
     )
 
 
-def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
+def _options(context: bpy.types.Context, settings: MIBRIDGE_PG_settings) -> ImportOptions:
     categories = {
         key
         for key, enabled in (
@@ -618,6 +618,7 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
         ik_keep_pose=settings.ik_keep_pose,
         bend_weights=settings.bend_weights,
         standard_view=settings.standard_view,
+        curve_opt_tolerance=float(getattr(perf, "curve_opt_tolerance", 0.001)),
     )
 
 
@@ -654,7 +655,7 @@ class MIBRIDGE_OT_preflight(Operator):
         _initialize_scene_defaults(context)
         settings = context.scene.mi_bridge
         try:
-            report = preflight(bpy.path.abspath(settings.project_path), _options(settings))
+            report = preflight(bpy.path.abspath(settings.project_path), _options(context, settings))
             write_report(report)
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
@@ -673,7 +674,7 @@ class MIBRIDGE_OT_preflight(Operator):
 def _import_one(context: bpy.types.Context, path: str):
     _initialize_scene_defaults(context)
     settings = context.scene.mi_bridge
-    return SceneImporter(context, bpy.path.abspath(path), _options(settings)).import_scene()
+    return SceneImporter(context, bpy.path.abspath(path), _options(context, settings)).import_scene()
 
 
 def _import_summary(settings, report) -> list[str]:

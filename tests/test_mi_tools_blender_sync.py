@@ -330,9 +330,13 @@ class BlenderSyncTests(unittest.TestCase):
         self.bpy.data.materials.clear()
         self.bpy.data.collections.clear()
         scene_coll = self.bpy.data.collections.new("Scene Collection")
+        self.update_calls = []
         self.context = types.SimpleNamespace(
             scene=types.SimpleNamespace(collection=scene_coll),
-            view_layer=types.SimpleNamespace(objects=types.SimpleNamespace(active=None), update=lambda: None),
+            view_layer=types.SimpleNamespace(
+                objects=types.SimpleNamespace(active=None),
+                update=lambda: self.update_calls.append("update"),
+            ),
         )
         self.session = types.SimpleNamespace(model_uid="testuid1", filepath="", document_json="")
         self.sample = {
@@ -361,6 +365,20 @@ class BlenderSyncTests(unittest.TestCase):
                 }
             ],
         }
+
+    def test_deferred_depsgraph_setting_controls_explicit_final_update(self):
+        doc = self.ModelDocument.from_data(self.sample)
+        self.context.scene.mi_performance = types.SimpleNamespace(
+            material_cache=True,
+            viewport_simplify_bends=False,
+            deferred_depsgraph=True,
+        )
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        self.assertEqual(self.update_calls, [])
+
+        self.context.scene.mi_performance.deferred_depsgraph = False
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        self.assertEqual(self.update_calls, ["update"])
 
     def test_sync_builds_hierarchy_and_updates_in_place(self):
         doc = self.ModelDocument.from_data(self.sample)

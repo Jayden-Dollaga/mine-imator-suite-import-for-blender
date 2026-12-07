@@ -44,6 +44,7 @@ class Options:
         self.ik_keep_pose = bool(kw.get('ik_keep_pose', True))
         self.bend_weights = bool(kw.get('bend_weights', True))
         self.standard_view = bool(kw.get('standard_view', True))
+        self.curve_opt_tolerance = max(0.0, min(0.1, float(kw.get('curve_opt_tolerance', 0.001))))
         # --- Suite integration -------------------------------------------------------------
         self.asset_zip = kw.get('asset_zip', '') or ''        # explicit Minecraft asset ZIP (optional)
         self.outer_layers_3d = bool(kw.get('outer_layers_3d', False))  # voxel hat/jacket/sleeves/pants
@@ -3625,7 +3626,9 @@ class Importer:
         # This leaves smooth curves editable without retaining one key per frame.
         optimized = 0
         for tid, obj in self.objects.items():
-            optimized += self._optimize_baked_curves(obj, proj.timelines.get(tid))
+            optimized += self._optimize_baked_curves(
+                obj, proj.timelines.get(tid), tolerance=self.opt.curve_opt_tolerance
+            )
         for root_id, rig in self.rigs.items():
             bone_timelines = {}
             for tid, spec in rig["bones"].items():
@@ -3635,7 +3638,8 @@ class Importer:
                     if spec[1]:
                         bone_timelines[spec[1]] = source_timeline
             optimized += self._optimize_baked_curves(
-                rig["obj"], bone_timelines=bone_timelines
+                rig["obj"], bone_timelines=bone_timelines,
+                tolerance=self.opt.curve_opt_tolerance,
             )
 
         # The project evaluator already applied Mine-imator easing at every

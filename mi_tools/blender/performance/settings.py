@@ -77,8 +77,8 @@ class MIPerformanceSettings(PropertyGroup):
         precision=4,
     )
     deferred_depsgraph: BoolProperty(
-        name="Batch Depsgraph Updates",
-        description="Defer Blender view-layer updates until hierarchy/mesh batches finish",
+        name="Defer Final Depsgraph Update",
+        description="Skip the explicit final view-layer update and let Blender refresh after the operator returns",
         default=True,
     )
 

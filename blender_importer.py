@@ -68,6 +68,7 @@ class ImportOptions:
     ik_keep_pose: bool = True
     bend_weights: bool = True
     standard_view: bool = True
+    curve_opt_tolerance: float = 0.001
 
 
 @dataclass
@@ -958,7 +959,7 @@ class SceneImporter:
             unit_scale=options.unit_scale, import_hidden=options.import_hidden,
             pack_textures=options.pack_textures, merge_vertices=options.merge_vertices,
             depth_masks=options.depth_masks, rig=options.rig, ik=options.ik, ik_keep_pose=options.ik_keep_pose,
-            bend_weights=options.bend_weights, standard_view=options.standard_view,
+            bend_weights=options.bend_weights, curve_opt_tolerance=options.curve_opt_tolerance, standard_view=options.standard_view,
             outer_layers_3d=options.outer_layers_3d, categories=set(options.categories),
         )
         extras = SuiteExtras(self)
