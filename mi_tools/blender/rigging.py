@@ -43,6 +43,33 @@ def _parse_bone_overrides(raw: str) -> dict[str, str]:
     return overrides
 
 
+def _parse_parent_overrides(raw: str) -> dict[str, str | None]:
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    if text.startswith("{"):
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return {
+                str(k).strip(): (str(v).strip() if v is not None and str(v).strip() else None)
+                for k, v in data.items()
+                if str(k).strip()
+            }
+    overrides: dict[str, str | None] = {}
+    for entry in text.split(","):
+        if "=" in entry:
+            k, v = entry.split("=", 1)
+            part = k.strip()
+            parent = v.strip() or None
+            if part:
+                overrides[part] = parent
+    return overrides
+
+
+def _format_overrides(mapping: dict[str, str | None]) -> str:
+    return ", ".join(f"{k}={v or ''}" for k, v in mapping.items())
+
+
 def _find_rig_object(model_uid: str):
     for obj in bpy.data.objects:
         if obj.get("mi_rig_uid") == model_uid and getattr(obj, "type", None) == "ARMATURE":
@@ -111,6 +138,7 @@ def generate_rig_in_blender(context, document, session, rig_settings):
     """Create or update an Armature for the active ModelDocument without duplicating objects."""
     model_uid = model_sync.ensure_model_uid(session)
     overrides = _parse_bone_overrides(getattr(rig_settings, "custom_bone_names", ""))
+    parent_overrides = _parse_parent_overrides(getattr(rig_settings, "custom_parents", ""))
     spec = build_rig_spec(
         document,
         rig_type=getattr(rig_settings, "rig_type", "HIERARCHY"),
@@ -118,6 +146,7 @@ def generate_rig_in_blender(context, document, session, rig_settings):
         preserve_transforms=bool(getattr(rig_settings, "preserve_transforms", True)),
         generate_controls=bool(getattr(rig_settings, "generate_controls", True)),
         bone_name_overrides=overrides,
+        custom_parents=parent_overrides,
     )
     errors = validate_rig(spec)
     if errors:
@@ -264,6 +293,11 @@ class MIRiggingSettings(PropertyGroup):
         description="Comma-separated Part=Bone pairs or JSON dict for Custom Rig mode",
         default="",
     )
+    custom_parents: StringProperty(
+        name="Parent Overrides",
+        description="Comma-separated Part=Parent pairs (blank parent = root) or JSON dict for Custom Rig mode",
+        default="",
+    )
     status: StringProperty(default="Ready to rig active model")
 
 
@@ -363,6 +397,7 @@ class MIRig_OT_validate(Operator):
                 preserve_transforms=rig_settings.preserve_transforms,
                 generate_controls=rig_settings.generate_controls,
                 bone_name_overrides=_parse_bone_overrides(rig_settings.custom_bone_names),
+                custom_parents=_parse_parent_overrides(rig_settings.custom_parents),
             )
             errors = validate_rig(spec)
             if errors:
@@ -374,6 +409,58 @@ class MIRig_OT_validate(Operator):
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
+
+
+class MIRig_OT_set_custom_bone(Operator):
+    bl_idname = "mi_rig.set_custom_bone"
+    bl_label = "Set Active Part Rig Mapping"
+    bl_description = "Assign a custom bone name and parent (blank = independent root) for the active part"
+
+    bone_name: StringProperty(name="Bone Name", default="")
+    parent_part: StringProperty(name="Parent Part (blank = root)", default="")
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.mi_model_tools.active_part)
+
+    def invoke(self, context, _event):
+        session = context.scene.mi_model_tools
+        rig_settings = context.scene.mi_rigging
+        part = session.active_part
+        names = _parse_bone_overrides(rig_settings.custom_bone_names)
+        parents = _parse_parent_overrides(rig_settings.custom_parents)
+        self.bone_name = names.get(part, "")
+        self.parent_part = parents.get(part) or ""
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        session = context.scene.mi_model_tools
+        rig_settings = context.scene.mi_rigging
+        part = session.active_part
+        names = _parse_bone_overrides(rig_settings.custom_bone_names)
+        parents = _parse_parent_overrides(rig_settings.custom_parents)
+        if self.bone_name.strip():
+            names[part] = self.bone_name.strip()
+        else:
+            names.pop(part, None)
+        parents[part] = self.parent_part.strip() or None
+        rig_settings.custom_bone_names = _format_overrides(names)
+        rig_settings.custom_parents = _format_overrides(parents)
+        rig_settings.status = f"Updated custom mapping for {part}"
+        return {"FINISHED"}
+
+
+class MIRig_OT_clear_custom_overrides(Operator):
+    bl_idname = "mi_rig.clear_custom_overrides"
+    bl_label = "Clear Custom Overrides"
+    bl_description = "Clear all custom bone name and parent overrides"
+
+    def execute(self, context):
+        rig_settings = context.scene.mi_rigging
+        rig_settings.custom_bone_names = ""
+        rig_settings.custom_parents = ""
+        rig_settings.status = "Cleared custom rig overrides"
+        return {"FINISHED"}
 
 
 class MIRig_OT_remove(Operator):
@@ -413,6 +500,10 @@ class MIRigging_PT_panel(Panel):
         col.prop(rig_settings, "generate_controls")
         if rig_settings.rig_type == "CUSTOM":
             layout.prop(rig_settings, "custom_bone_names")
+            layout.prop(rig_settings, "custom_parents")
+            row = layout.row(align=True)
+            row.operator("mi_rig.set_custom_bone", icon="BONE_DATA")
+            row.operator("mi_rig.clear_custom_overrides", icon="X")
 
         row = layout.row(align=True)
         row.operator("mi_rig.detect_hierarchy", icon="OUTLINER")
@@ -430,6 +521,8 @@ CLASSES = (
     MIRig_OT_detect_hierarchy,
     MIRig_OT_detect_humanoid,
     MIRig_OT_validate,
+    MIRig_OT_set_custom_bone,
+    MIRig_OT_clear_custom_overrides,
     MIRig_OT_remove,
     MIRigging_PT_panel,
 )

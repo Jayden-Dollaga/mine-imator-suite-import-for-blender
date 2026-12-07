@@ -136,6 +136,7 @@ def _install_fake_blender():
             self.target = None
             self.track_axis = "TRACK_NEGATIVE_Y"
             self.up_axis = "UP_Z"
+            self.subtarget = ""
 
     class _FakeConstraints(list):
         def new(self, ctype):
@@ -152,14 +153,19 @@ def _install_fake_blender():
             self.name = name
             self.rotation_mode = "QUATERNION"
             self.rotation_euler = (0.0, 0.0, 0.0)
+            self.constraints = _FakeConstraints()
 
     class _FakePose:
         def __init__(self, arm_data):
             self._arm_data = arm_data
+            self._bones = {}
 
         @property
         def bones(self):
-            return {eb.name: _FakePoseBone(eb.name) for eb in self._arm_data.edit_bones}
+            for eb in self._arm_data.edit_bones:
+                if eb.name not in self._bones:
+                    self._bones[eb.name] = _FakePoseBone(eb.name)
+            return self._bones
 
     class _FakeObject(dict):
         def __init__(self, name, data=None):
@@ -430,6 +436,7 @@ class BlenderSyncTests(unittest.TestCase):
         cls.mi_geometry = import_module(pkg_name + ".mi_geometry")
         cls.mi_material = import_module(pkg_name + ".mi_tools.blender.materials")
         cls.blender_rigging = import_module(pkg_name + ".mi_tools.blender.rigging")
+        cls.blender_facial_rigging = import_module(pkg_name + ".mi_tools.blender.facial_rigging")
 
     @classmethod
     def tearDownClass(cls):
@@ -743,6 +750,62 @@ class BlenderSyncTests(unittest.TestCase):
         self.model_sync.clear_model_from_blender("model_a")
         self.assertEqual(len([o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_a"]), 0)
         self.assertEqual(len([o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_b"]), 3)
+
+    def test_custom_rig_parent_overrides_and_facial_rig_keep_face_camera_separate(self):
+        char_doc = self.ModelDocument.from_data({
+            "name": "HeroFace",
+            "parts": [
+                {
+                    "name": "Head",
+                    "position": [0, 24, 0],
+                    "parts": [
+                        {"name": "Left_Eye", "position": [2, 4, -4], "shapes": [{"type": "block", "from": [-1, -1, -1], "to": [1, 1, 1], "uv": [0, 0]}]},
+                        {"name": "Right_Eye", "position": [-2, 4, -4], "shapes": [{"type": "block", "from": [-1, -1, -1], "to": [1, 1, 1], "uv": [0, 0]}]},
+                        {"name": "Mouth", "position": [0, 2, -4], "shapes": [{"type": "plane", "from": [-2, 0, -1], "to": [2, 0, 1], "face_camera": True, "uv": [0, 0]}]},
+                    ],
+                    "shapes": [],
+                }
+            ],
+        })
+        sess = types.SimpleNamespace(model_uid="faceuid1", filepath="", document_json="", status="")
+        self.model_sync.sync_model_to_blender(self.context, char_doc, sess)
+
+        # Custom rig with parent override (Mouth= as independent root)
+        custom_settings = types.SimpleNamespace(
+            rig_type="CUSTOM",
+            preserve_pivots=True,
+            preserve_transforms=True,
+            generate_controls=False,
+            custom_bone_names="Mouth=CustomMouth",
+            custom_parents="Mouth=",
+        )
+        body_arm, body_spec, _ = self.blender_rigging.generate_rig_in_blender(self.context, char_doc, sess, custom_settings)
+        mouth_eb = next(eb for eb in body_arm.data.edit_bones if eb.name == "CustomMouth")
+        self.assertIsNone(mouth_eb.parent)
+
+        # Facial rig builds separate Armature with independent eye-aim constraints
+        facial_settings = types.SimpleNamespace(
+            head_part="",
+            mouth_part="",
+            custom_assignments="",
+            generate_eye_aim=True,
+            preserve_pivots=True,
+            preserve_transforms=True,
+        )
+        face_arm, face_spec, bound = self.blender_facial_rigging.generate_facial_rig_in_blender(
+            self.context, char_doc, sess, facial_settings
+        )
+        self.assertEqual(bound, 3)
+        self.assertIsNot(face_arm, body_arm)
+        left_eye_pb = face_arm.pose.bones[face_spec.part_to_bone["Left_Eye"]]
+        self.assertTrue(any(c.name == "MI_EyeAim" and c.subtarget == "Eye_Target.L" for c in left_eye_pb.constraints))
+
+        # Removing facial rig must leave MI_FaceCamera and body rig intact
+        self.assertTrue(self.blender_facial_rigging.remove_facial_rig_from_blender("faceuid1"))
+        mouth_shape = next(o for o in self.bpy.data.objects if o.get("mi_part_name") == "Mouth" and o.get("mi_model_role") == "shape")
+        self.assertTrue(any(c.name == "MI_FaceCamera" for c in mouth_shape.constraints))
+        self.assertFalse(any(m.name == "MI_FaceRig" for m in mouth_shape.modifiers))
+        self.assertTrue(any(m.name == "MI_AutoRig" for m in mouth_shape.modifiers))
 
 
 if __name__ == "__main__":

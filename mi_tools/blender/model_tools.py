@@ -13,6 +13,7 @@ from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..features.models import ModelDocument
+from . import facial_rigging
 from . import model_sync
 from . import performance
 from . import rigging
@@ -795,6 +796,7 @@ CLASSES = (
 def register():
     performance.register()
     rigging.register()
+    facial_rigging.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mi_model_tools = bpy.props.PointerProperty(type=MIModelToolsSession)
@@ -806,5 +808,6 @@ def unregister():
         del bpy.types.Scene.mi_model_tools
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+    facial_rigging.unregister()
     rigging.unregister()
     performance.unregister()

@@ -156,6 +156,52 @@ def _part_direction_and_length(parsed_part: geo.ModelPart | None, raw_part: dict
     return (0.0, 0.0, 1.0), 4.0
 
 
+def _resolve_rig_order(
+    hierarchy: list[tuple[str, str | None, int]],
+    rig_type: str,
+    custom_parents: dict[str, str | None],
+) -> tuple[list[tuple[str, str | None]], dict[str, str | None]]:
+    """Validate parent overrides and return parts in parent-before-child topological order."""
+    raw_parents = {name: parent for name, parent, _depth in hierarchy}
+    part_set = set(raw_parents.keys())
+    effective_parents: dict[str, str | None] = {}
+
+    for name in raw_parents:
+        if rig_type == "CUSTOM" and name in custom_parents:
+            parent = custom_parents[name]
+            if parent == "":
+                parent = None
+            if parent == name:
+                raise ValueError(f"Part {name!r} cannot be parented to itself")
+            if parent is not None and parent not in part_set:
+                raise ValueError(f"Custom parent {parent!r} for part {name!r} does not exist")
+            effective_parents[name] = parent
+        else:
+            effective_parents[name] = raw_parents[name]
+
+    # Cycle detection (0 = unvisited, 1 = visiting, 2 = visited)
+    state: dict[str, int] = {}
+    ordered: list[tuple[str, str | None]] = []
+
+    def _visit(node: str) -> None:
+        st = state.get(node, 0)
+        if st == 1:
+            raise ValueError(f"Circular parent hierarchy detected involving {node!r}")
+        if st == 2:
+            return
+        state[node] = 1
+        parent = effective_parents[node]
+        if parent is not None:
+            _visit(parent)
+        state[node] = 2
+        ordered.append((node, parent))
+
+    for name, _parent, _depth in hierarchy:
+        _visit(name)
+
+    return ordered, effective_parents
+
+
 def build_rig_spec(
     document: ModelDocument,
     rig_type: str = "HIERARCHY",
@@ -176,12 +222,26 @@ def build_rig_spec(
     overrides = bone_name_overrides or {}
     parent_overrides = custom_parents or {}
 
+    if rig_type == "CUSTOM" and overrides:
+        seen_custom_names: dict[str, str] = {}
+        for part_name, custom_name in overrides.items():
+            clean = (custom_name or "").strip()
+            if not clean:
+                continue
+            if clean in seen_custom_names and seen_custom_names[clean] != part_name:
+                raise ValueError(
+                    f"Duplicate custom bone name {clean!r} assigned to both {seen_custom_names[clean]!r} and {part_name!r}"
+                )
+            seen_custom_names[clean] = part_name
+
+    ordered_hierarchy, _effective_parents = _resolve_rig_order(hierarchy, rig_type, parent_overrides)
+
     spec = RigSpec(
         model_name=document.name or "MI Model",
         rig_type=rig_type,
         humanoid_matches=humanoid_matches,
     )
-    if not hierarchy:
+    if not ordered_hierarchy:
         spec.warnings.append("Model has no parts to rig")
         return spec
 
@@ -206,7 +266,7 @@ def build_rig_spec(
             )
         )
 
-    for part_name, raw_parent, _depth in hierarchy:
+    for part_name, effective_parent in ordered_hierarchy:
         raw_part = document.get_part(part_name)
         parsed_part = parsed_model.part_map.get(part_name)
 
@@ -220,7 +280,7 @@ def build_rig_spec(
         bone_name = _unique_bone_name(desired, used_names)
         spec.part_to_bone[part_name] = bone_name
 
-        # Compute MI-space local transform and accumulate through parent matrix
+        # Compute MI-space local transform and accumulate through effective parent matrix
         if preserve_pivots and parsed_part is not None:
             local_pos = parsed_part.position
         elif preserve_pivots:
@@ -242,13 +302,13 @@ def build_rig_spec(
             scale = (1.0, 1.0, 1.0)
 
         # ModelPart.position already includes parent.scale; build rigid local matrix
-        # and multiply by parent's accumulated world matrix (row-vector convention: local * parent).
+        # and multiply by effective parent's accumulated world matrix (row-vector convention: local * parent).
         local_mat = gm.build(
             local_pos[0], local_pos[1], local_pos[2],
             rot_deg[0], rot_deg[1], rot_deg[2],
             1.0, 1.0, 1.0,
         )
-        parent_mat = world_matrices.get(raw_parent, gm.IDENTITY) if raw_parent else gm.IDENTITY
+        parent_mat = world_matrices.get(effective_parent, gm.IDENTITY) if effective_parent else gm.IDENTITY
         world_mat = tuple(gm.multiply(local_mat, parent_mat))
         world_matrices[part_name] = world_mat
 
@@ -259,9 +319,8 @@ def build_rig_spec(
             (direction[0] * length, direction[1] * length, direction[2] * length),
         )
 
-        effective_raw_parent = parent_overrides.get(part_name, raw_parent) if rig_type == "CUSTOM" else raw_parent
-        if effective_raw_parent and effective_raw_parent in spec.part_to_bone:
-            parent_bone = spec.part_to_bend_bone.get(effective_raw_parent) or spec.part_to_bone[effective_raw_parent]
+        if effective_parent and effective_parent in spec.part_to_bone:
+            parent_bone = spec.part_to_bend_bone.get(effective_parent) or spec.part_to_bone[effective_parent]
         else:
             parent_bone = root_control_name
 

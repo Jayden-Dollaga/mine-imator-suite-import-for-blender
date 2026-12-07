@@ -16,6 +16,7 @@ if PACKAGE not in sys.modules:
 
 ModelDocument = import_module(PACKAGE + ".mi_tools.features").ModelDocument
 rigging = import_module(PACKAGE + ".mi_tools.features.rigging")
+facial_rigging = import_module(PACKAGE + ".mi_tools.features.facial_rigging")
 
 
 class RigSpecTests(unittest.TestCase):
@@ -142,6 +143,111 @@ class RigSpecTests(unittest.TestCase):
         barrel_no_xform = {b.name: b for b in spec_no_xform.bones}[spec_no_xform.part_to_bone["Barrel"]]
         self.assertAlmostEqual(barrel_no_xform.head_mi[0], 10.0, places=4)
         self.assertAlmostEqual(barrel_no_xform.head_mi[1], 0.0, places=4)
+
+    def test_custom_parent_reassignment_reversed_order_multiple_roots_and_validation(self):
+        # Child appears before TargetParent in .mimodel order
+        doc = ModelDocument.from_data({
+            "name": "CustomBot",
+            "parts": [
+                {"name": "ChildPart", "position": [0, 5, 0], "shapes": []},
+                {"name": "TargetParent", "position": [10, 0, 0], "rotation": [0, 0, 90], "shapes": []},
+                {"name": "DetachedPart", "position": [0, 0, 0], "parts": [
+                    {"name": "SubPart", "position": [2, 0, 0], "shapes": []},
+                ]},
+            ],
+        })
+        # Reassign ChildPart -> TargetParent (reversed order) and clear SubPart -> independent root
+        spec = rigging.build_rig_spec(
+            doc,
+            rig_type="CUSTOM",
+            generate_controls=False,
+            custom_parents={"ChildPart": "TargetParent", "SubPart": None},
+            bone_name_overrides={"ChildPart": "RenamedChild"},
+        )
+        self.assertEqual(rigging.validate_rig(spec), ())
+        by_name = {b.name: b for b in spec.bones}
+        self.assertEqual(by_name["RenamedChild"].parent, "TargetParent")
+        self.assertIsNone(by_name["SubPart"].parent)
+        self.assertIsNone(by_name["TargetParent"].parent)
+        # TargetParent is at (10, 0, 0) rotated +90 deg around MI Z (internal Y); local Z=5 rotates to X=-5 -> 10 - 5 = 5.0
+        self.assertAlmostEqual(by_name["RenamedChild"].head_mi[0], 5.0, places=4)
+
+        # Reject circular hierarchy
+        with self.assertRaisesRegex(ValueError, "Circular"):
+            rigging.build_rig_spec(doc, rig_type="CUSTOM", custom_parents={"ChildPart": "TargetParent", "TargetParent": "ChildPart"})
+
+        # Reject self-parenting
+        with self.assertRaisesRegex(ValueError, "itself"):
+            rigging.build_rig_spec(doc, rig_type="CUSTOM", custom_parents={"ChildPart": "ChildPart"})
+
+        # Reject missing parent
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            rigging.build_rig_spec(doc, rig_type="CUSTOM", custom_parents={"ChildPart": "MissingBone"})
+
+        # Reject explicit bone-name collision
+        with self.assertRaisesRegex(ValueError, "Duplicate custom bone name"):
+            rigging.build_rig_spec(doc, rig_type="CUSTOM", bone_name_overrides={"ChildPart": "Same", "TargetParent": "Same"})
+
+
+class FacialRigSpecTests(unittest.TestCase):
+    def setUp(self):
+        self.character = {
+            "name": "FaceChar",
+            "parts": [
+                {
+                    "name": "Head",
+                    "position": [0, 24, 0],
+                    "parts": [
+                        {"name": "Left_Eye", "position": [2, 4, -4], "shapes": [{"type": "block", "from": [-1, -1, -1], "to": [1, 1, 1], "uv": [0, 0]}]},
+                        {"name": "Right_Eye", "position": [-2, 4, -4], "shapes": [{"type": "block", "from": [-1, -1, -1], "to": [1, 1, 1], "uv": [0, 0]}]},
+                        {"name": "Left_Eyebrow", "position": [2, 6, -4], "shapes": []},
+                        {"name": "Right_Eyebrow", "position": [-2, 6, -4], "shapes": []},
+                        {
+                            "name": "Mouth",
+                            "position": [0, 2, -4],
+                            "bend": {"part": "lower", "offset": 1, "axis": ["x"], "angle": [0]},
+                            "shapes": [{"type": "block", "from": [-2, -1, -1], "to": [2, 1, 1], "uv": [0, 0]}],
+                        },
+                    ],
+                    "shapes": [],
+                }
+            ],
+        }
+
+    def test_detects_facial_parts_controls_and_track_mappings(self):
+        doc = ModelDocument.from_data(self.character)
+        detected = facial_rigging.detect_facial_parts(doc)
+        self.assertEqual(detected["Left_Eye"], "eye_l")
+        self.assertEqual(detected["Right_Eye"], "eye_r")
+        self.assertEqual(detected["Left_Eyebrow"], "eyebrow_l")
+        self.assertEqual(detected["Right_Eyebrow"], "eyebrow_r")
+        self.assertEqual(detected["Mouth"], "mouth")
+
+        spec = facial_rigging.build_facial_rig_spec(doc, generate_eye_aim=True)
+        self.assertEqual(facial_rigging.validate_facial_rig(spec), ())
+        self.assertEqual(spec.head_part, "Head")
+        self.assertIn("Mouth", spec.deformable_parts)
+        self.assertIn("Left_Eye", spec.rigid_parts)
+
+        bone_names = {b.name for b in spec.bones}
+        self.assertIn("Eye_LookAt", bone_names)
+        self.assertIn("Eye_Target.L", bone_names)
+        self.assertIn("Eye_Target.R", bone_names)
+        self.assertIn("Mouth_Control", bone_names)
+        self.assertIn("Eyebrow_Control.L", bone_names)
+        self.assertIn("Eyebrow_Control.R", bone_names)
+
+        by_name = {b.name: b for b in spec.bones}
+        self.assertEqual(by_name[spec.part_to_bone["Left_Eye"]].aim_target, "Eye_Target.L")
+        self.assertEqual(by_name[spec.part_to_bone["Right_Eye"]].aim_target, "Eye_Target.R")
+
+        # Verify Mine-imator timeline tracks map to facial bone channels
+        mouth_tracks = [m for m in spec.track_mappings if m.part_name == "Mouth"]
+        mi_props = {m.mi_property for m in mouth_tracks}
+        self.assertIn("POS_X", mi_props)
+        self.assertIn("ROT_X", mi_props)
+        self.assertIn("BEND_ANGLE_X", mi_props)
+        self.assertIn("VISIBLE", mi_props)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """High-level Mine-imator workflows built on the Blender-independent core."""
 
-from . import rigging
+from . import facial_rigging, rigging
 from .models import ModelDocument
 
-__all__ = ("ModelDocument", "rigging")
+__all__ = ("ModelDocument", "facial_rigging", "rigging")
