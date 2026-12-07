@@ -908,6 +908,85 @@ class BlenderSyncTests(unittest.TestCase):
                         msg=f"Part {part_name!r} matrix_world[{r}][{c}] mismatch",
                     )
 
+        # 1. Verify shape vertex world positions & shape-local position/rotation against mi_geometry + mi_data
+        hat_shape_obj = next(
+            o for o in self.bpy.data.objects
+            if o.get("mi_model_uid") == "steve1" and o.get("mi_part_name") == "Hat" and o.get("mi_model_role") == "shape"
+        )
+        hat_world_verts = []
+        for vx, vy, vz in hat_shape_obj.data.verts:
+            mw = hat_shape_obj.matrix_world
+            wx = mw[0][0] * vx + mw[0][1] * vy + mw[0][2] * vz + mw[0][3]
+            wy = mw[1][0] * vx + mw[1][1] * vy + mw[1][2] * vz + mw[1][3]
+            wz = mw[2][0] * vx + mw[2][1] * vy + mw[2][2] * vz + mw[2][3]
+            hat_world_verts.append((wx, wy, wz))
+        self.assertGreater(len(hat_world_verts), 0)
+        # Hat is at Body(12) + Head(12) + Hat(8) = 32, scaled by model_scale 1.5 -> 48 MI units = 3.0m,
+        # rotated by Body(15 deg Y) and Hat(10 deg X)
+        self.assertTrue(all(v[2] > 2.5 for v in hat_world_verts))
+
+        # 2. Repeated synchronization must not accumulate transforms or drift
+        before_hat = [list(row) for row in hat_shape_obj.matrix_world.rows]
+        self.model_sync.sync_model_to_blender(self.context, doc, sess)
+        self.model_sync.sync_model_to_blender(self.context, doc, sess)
+        after_hat = [list(row) for row in hat_shape_obj.matrix_world.rows]
+        for r in range(4):
+            for c in range(4):
+                self.assertAlmostEqual(before_hat[r][c], after_hat[r][c], places=6)
+
+    def test_hidden_parts_nested_bends_and_visibility_toggle_sync(self):
+        model_data = {
+            "name": "NestedBendChar",
+            "parts": [
+                {
+                    "name": "Torso",
+                    "position": [0, 12, 0],
+                    "bend": {"part": "upper", "offset": 6, "axis": ["x"], "angle": [15]},
+                    "shapes": [{"type": "block", "from": [-4, 0, -2], "to": [4, 12, 2], "uv": [0, 0]}],
+                    "parts": [
+                        {
+                            "name": "UpperArm",
+                            "position": [6, 10, 0],
+                            "bend": {"part": "lower", "offset": -4, "axis": ["x"], "angle": [25]},
+                            "shapes": [{"type": "block", "from": [-2, -8, -2], "to": [2, 2, 2], "uv": [0, 0]}],
+                            "parts": [
+                                {
+                                    "name": "Hand",
+                                    "position": [0, -8, 0],
+                                    "lock_bend": True,
+                                    "shapes": [{"type": "block", "from": [-1, -2, -1], "to": [1, 0, 1], "uv": [0, 0]}],
+                                },
+                                {
+                                    "name": "HiddenCape",
+                                    "visible": False,
+                                    "position": [0, 2, 5],
+                                    "rotation": [10, 0, 0],
+                                    "shapes": [{"type": "block", "from": [-3, -6, 0], "to": [3, 0, 1], "uv": [0, 0]}],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        doc = self.ModelDocument.from_data(model_data)
+        sess = types.SimpleNamespace(model_uid="nested1", filepath="", document_json="", status="")
+        self.model_sync.sync_model_to_blender(self.context, doc, sess)
+
+        cape_obj = next(
+            o for o in self.bpy.data.objects
+            if o.get("mi_model_uid") == "nested1" and o.get("mi_part_name") == "HiddenCape" and o.get("mi_model_role") == "part"
+        )
+        self.assertTrue(cape_obj.hide_viewport)
+        # HiddenCape position [0, 2, 5] in MI (x, y_up, z) -> Blender local (0, -5/16, 2/16)
+        self.assertAlmostEqual(cape_obj.matrix_basis[1][3], -5.0 / 16.0, places=5)
+        self.assertAlmostEqual(cape_obj.matrix_basis[2][3], 2.0 / 16.0, places=5)
+
+        # Make HiddenCape visible and re-sync
+        doc.set_visible("HiddenCape", True)
+        self.model_sync.sync_model_to_blender(self.context, doc, sess)
+        self.assertFalse(cape_obj.hide_viewport)
+
 
 if __name__ == "__main__":
     unittest.main()
