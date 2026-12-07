@@ -188,7 +188,11 @@ def _install_fake_blender():
 
     class _FakeNodeList(list):
         def new(self, ntype):
-            node = _FakeNode(ntype)
+            node_type = {
+                "ShaderNodeBsdfPrincipled": "BSDF_PRINCIPLED",
+                "ShaderNodeOutputMaterial": "OUTPUT_MATERIAL",
+            }.get(ntype, ntype)
+            node = _FakeNode(node_type)
             self.append(node)
             return node
 
@@ -409,6 +413,8 @@ class BlenderSyncTests(unittest.TestCase):
         doc = self.ModelDocument.from_data(data)
         part = doc.model.parts[0]
         shape = part.shapes[0]
+        self.assertTrue(shape.is3d, "fixture must parse as a Mine-imator 3D plane")
+        self.assertEqual(shape.type, "plane")
         polys, texture_path = self.model_sync._build_shape_polys(shape, part, None)
         self.assertIsNone(texture_path)
         self.assertGreater(len(polys), 2)
