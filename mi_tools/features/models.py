@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -29,7 +30,10 @@ def _vector(value: Any, size: int, label: str) -> list[float]:
     for component in value:
         if isinstance(component, bool) or not isinstance(component, (int, float)):
             raise ValueError("%s components must be numbers" % label)
-        result.append(float(component))
+        number = float(component)
+        if not math.isfinite(number):
+            raise ValueError("%s components must be finite" % label)
+        result.append(number)
     return result
 
 
@@ -249,6 +253,9 @@ class ModelDocument:
         shape.setdefault("uv", [0, 0])
         part, _ = self._find_part_entry(part_name)
         shapes = part.setdefault("shapes", [])
+        _vector(shape.get("from"), 3, "Shape from")
+        _vector(shape.get("to"), 3, "Shape to")
+        _vector(shape.get("uv", [0, 0]), 2, "Shape UV")
         if index is None:
             shapes.append(shape)
             return len(shapes) - 1
@@ -310,10 +317,13 @@ class ModelDocument:
         axis = result.get("part")
         if axis not in PART_BEND_AXES:
             raise ValueError("Bend part must be one of: %s" % ", ".join(PART_BEND_AXES))
-        if "offset" not in result or isinstance(result["offset"], bool) or not isinstance(result["offset"], (int, float)):
-            raise ValueError("Bend settings require a numeric offset")
+        if ("offset" not in result or isinstance(result["offset"], bool)
+                or not isinstance(result["offset"], (int, float))
+                or not math.isfinite(float(result["offset"]))):
+            raise ValueError("Bend settings require a finite numeric offset")
         if "size" in result and result["size"] is not None and (
             isinstance(result["size"], bool) or not isinstance(result["size"], (int, float))
+            or not math.isfinite(float(result["size"]))
         ):
             raise ValueError("Bend size must be numeric or None")
         axes = result.get("axis", [])

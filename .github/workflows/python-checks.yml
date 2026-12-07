@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - upstream/apixlitonomo-sync
+      - mi-tools-restructure
   pull_request:
     branches:
       - main
@@ -19,5 +20,5 @@ jobs:
           python-version: "3.11"
       - name: Compile Python modules
         run: python -m compileall -q .
-      - name: Run interpolation regression tests
+      - name: Run regression tests
         run: python -m unittest discover -s tests -v
