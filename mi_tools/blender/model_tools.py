@@ -65,7 +65,8 @@ def _sync_editor(session):
             session.shape_rotation = shape.get("rotation", (0.0, 0.0, 0.0))
             session.shape_scale = shape.get("scale", (1.0, 1.0, 1.0))
             session.shape_uv = shape.get("uv", (0.0, 0.0))
-            texture, size = document.effective_texture(session.active_part, session.active_shape)
+            texture = shape.get("texture", "")
+            _effective_texture, size = document.effective_texture(session.active_part, session.active_shape)
         else:
             session.active_shape = 0
             session.shape_type = "block"
@@ -75,7 +76,8 @@ def _sync_editor(session):
             session.shape_rotation = (0.0, 0.0, 0.0)
             session.shape_scale = (1.0, 1.0, 1.0)
             session.shape_uv = (0.0, 0.0)
-            texture, size = document.effective_texture(session.active_part)
+            texture = part.get("texture", "")
+            _effective_texture, size = document.effective_texture(session.active_part)
         session.texture_path = texture or ""
         session.texture_width = float(size[0] if size else 64)
         session.texture_height = float(size[1] if size else 64)
@@ -110,7 +112,7 @@ class MIModelToolsSession(PropertyGroup):
     bend_size: FloatProperty(name="Size", default=0.0, min=0.0)
     bend_axis: EnumProperty(name="Axis", items=tuple((v, v, "") for v in ("X", "Y", "Z", "XY", "XZ", "YZ", "XYZ")), default="X")
 
-    texture_target: EnumProperty(name="Apply to", items=(("part", "Part", "Set a texture override on the selected part"), ("shape", "Shape", "Set a texture override on the selected shape")), default="shape")
+    texture_target: EnumProperty(name="Apply to", items=(("model", "Model", "Set the model-wide texture"), ("part", "Part", "Set a texture override on the selected part"), ("shape", "Shape", "Set a texture override on the selected shape")), default="shape")
     texture_path: StringProperty(name="Texture", subtype="FILE_PATH")
     texture_width: FloatProperty(name="Texture width", default=64, min=1)
     texture_height: FloatProperty(name="Texture height", default=64, min=1)
@@ -370,6 +372,7 @@ class MIModel_OT_apply_shape(Operator):
         try:
             document = _document(session)
             document.update_shape(session.active_part, session.active_shape, {
+                "type": session.shape_type,
                 "from": list(session.shape_from), "to": list(session.shape_to),
             })
             document.set_transform(session.active_part, shape_index=session.active_shape,
@@ -418,7 +421,9 @@ class MIModel_OT_apply_texture(Operator):
         try:
             document = _document(session)
             path = session.texture_path.strip() or None
-            if session.texture_target == "shape":
+            if session.texture_target == "model":
+                document.set_model_texture(path, texture_size=(session.texture_width, session.texture_height))
+            elif session.texture_target == "shape":
                 document.set_texture(session.active_part, path,
                                      texture_size=(session.texture_width, session.texture_height),
                                      shape_index=session.active_shape)
