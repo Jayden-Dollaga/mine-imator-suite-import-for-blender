@@ -129,6 +129,38 @@ def _install_fake_blender():
             self.append(arm)
             return arm
 
+    class _FakeConstraint:
+        def __init__(self, ctype):
+            self.type = ctype
+            self.name = ""
+            self.target = None
+            self.track_axis = "TRACK_NEGATIVE_Y"
+            self.up_axis = "UP_Z"
+
+    class _FakeConstraints(list):
+        def new(self, ctype):
+            c = _FakeConstraint(ctype)
+            self.append(c)
+            return c
+
+        def remove(self, c):
+            if c in self:
+                list.remove(self, c)
+
+    class _FakePoseBone:
+        def __init__(self, name):
+            self.name = name
+            self.rotation_mode = "QUATERNION"
+            self.rotation_euler = (0.0, 0.0, 0.0)
+
+    class _FakePose:
+        def __init__(self, arm_data):
+            self._arm_data = arm_data
+
+        @property
+        def bones(self):
+            return {eb.name: _FakePoseBone(eb.name) for eb in self._arm_data.edit_bones}
+
     class _FakeObject(dict):
         def __init__(self, name, data=None):
             super().__init__()
@@ -151,6 +183,9 @@ def _install_fake_blender():
             self.selected = False
             self.modifiers = _FakeModifiers()
             self.vertex_groups = _FakeVertexGroups()
+            self.constraints = _FakeConstraints()
+            self.mode = "OBJECT"
+            self.pose = _FakePose(data) if isinstance(data, _FakeArmature) else None
             if data is not None and hasattr(data, "users"):
                 data.users += 1
 
@@ -191,6 +226,10 @@ def _install_fake_blender():
             self.uv_layers = _FakeUVLayers()
             self.materials = _FakeCollectionList()
             self.polygons = _FakePolygons()
+
+        @property
+        def vertices(self):
+            return self.verts
 
         def clear_geometry(self):
             self.verts = []
@@ -636,6 +675,74 @@ class BlenderSyncTests(unittest.TestCase):
         removed = self.blender_rigging.remove_rig_from_blender(self.session.model_uid)
         self.assertTrue(removed)
         self.assertEqual(len(self.bpy.data.armatures), 0)
+
+    def test_auto_rig_assigns_bend_weights_and_restores_mode_safely(self):
+        doc = self.ModelDocument.from_data(self.sample)
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        rig_settings = types.SimpleNamespace(
+            rig_type="MODELBENCH",
+            preserve_pivots=True,
+            preserve_transforms=True,
+            generate_controls=True,
+            custom_bone_names="",
+        )
+        arm, spec, _bound = self.blender_rigging.generate_rig_in_blender(
+            self.context, doc, self.session, rig_settings
+        )
+        shape_obj = next(o for o in self.bpy.data.objects if o.get("mi_model_role") == "shape")
+        vg_main = shape_obj.vertex_groups.get(spec.part_to_bone["Arm"])
+        vg_bend = shape_obj.vertex_groups.get(spec.part_to_bend_bone["Arm"])
+        self.assertIsNotNone(vg_main)
+        self.assertIsNotNone(vg_bend)
+        self.assertGreater(len(vg_bend.weights), 0)
+
+        # Verify mode & active object are restored even when mode_set fails
+        prev_obj = self.bpy.data.objects.new("PrevActive", None)
+        self.context.view_layer.objects.active = prev_obj
+        modes_called = []
+
+        def _failing_mode_set(mode="OBJECT"):
+            modes_called.append(mode)
+            if mode == "EDIT":
+                raise RuntimeError("Simulated Edit Mode failure")
+
+        self.bpy.ops = types.SimpleNamespace(object=types.SimpleNamespace(mode_set=_failing_mode_set))
+        try:
+            with self.assertRaisesRegex(RuntimeError, "Simulated Edit Mode failure"):
+                self.blender_rigging.generate_rig_in_blender(
+                    self.context, doc, self.session, rig_settings
+                )
+            self.assertIs(self.context.view_layer.objects.active, prev_obj)
+            self.assertIn("OBJECT", modes_called)
+        finally:
+            if hasattr(self.bpy, "ops"):
+                delattr(self.bpy, "ops")
+
+    def test_multiple_models_and_face_camera_flag_sync_independently(self):
+        doc_a = self.ModelDocument.from_data(self.sample)
+        doc_b = self.ModelDocument.from_data({
+            "name": "Villager",
+            "parts": [{"name": "Head", "shapes": [{"type": "plane", "from": [-4, 0, -4], "to": [4, 0, 4], "face_camera": True, "uv": [0, 0]}]}],
+        })
+        sess_a = types.SimpleNamespace(model_uid="model_a", filepath="", document_json="", status="")
+        sess_b = types.SimpleNamespace(model_uid="model_b", filepath="", document_json="", status="")
+
+        self.model_sync.sync_model_to_blender(self.context, doc_a, sess_a)
+        self.model_sync.sync_model_to_blender(self.context, doc_b, sess_b)
+
+        a_objs = [o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_a"]
+        b_objs = [o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_b"]
+        self.assertEqual(len(a_objs), 4)
+        self.assertEqual(len(b_objs), 3)
+
+        b_shape = next(o for o in b_objs if o.get("mi_model_role") == "shape")
+        self.assertTrue(b_shape.get("mi_face_camera"))
+        self.assertTrue(any(c.name == "MI_FaceCamera" for c in b_shape.constraints))
+
+        # Clearing model_a must not touch model_b
+        self.model_sync.clear_model_from_blender("model_a")
+        self.assertEqual(len([o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_a"]), 0)
+        self.assertEqual(len([o for o in self.bpy.data.objects if o.get("mi_model_uid") == "model_b"]), 3)
 
 
 if __name__ == "__main__":

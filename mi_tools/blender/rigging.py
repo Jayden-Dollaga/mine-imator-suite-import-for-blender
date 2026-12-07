@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
@@ -49,26 +50,55 @@ def _find_rig_object(model_uid: str):
     return None
 
 
-def _bind_shapes_to_armature(model_uid: str, arm_obj, spec) -> int:
+def _bind_shapes_to_armature(model_uid: str, document, arm_obj, spec) -> int:
     bound = 0
+    parsed_model = document.model
     for obj in bpy.data.objects:
         if obj.get("mi_model_uid") != model_uid or obj.get("mi_model_role") != "shape":
             continue
         part_name = obj.get("mi_part_name", "")
+        shape_idx = int(obj.get("mi_shape_index", -1))
         bone_name = spec.part_to_bone.get(part_name)
         if not bone_name:
             continue
+        bend_bone_name = spec.part_to_bend_bone.get(part_name)
 
         # Remove previous MI AutoRig modifiers so regeneration is idempotent
         for mod in list(getattr(obj, "modifiers", ())):
             if getattr(mod, "name", "").startswith("MI_AutoRig"):
                 obj.modifiers.remove(mod)
 
+        vweights = None
+        parsed_part = parsed_model.part_map.get(part_name)
+        if bend_bone_name and parsed_part is not None and 0 <= shape_idx < len(parsed_part.shapes):
+            parsed_shape = parsed_part.shapes[shape_idx]
+            polys, tex_path = model_sync._build_shape_polys(
+                parsed_shape,
+                parsed_part,
+                document.source_path,
+                rig_mode=True,
+            )
+            mat = obj.data.materials[0] if getattr(obj.data, "materials", None) and len(obj.data.materials) > 0 else None
+            _ok, vweights = model_sync._populate_mesh_from_polys(
+                obj.data, polys, mat, return_weights=True
+            )
+
         if hasattr(obj, "vertex_groups"):
-            vg = obj.vertex_groups.get(bone_name) or obj.vertex_groups.new(name=bone_name)
+            for existing_vg in list(obj.vertex_groups):
+                if getattr(existing_vg, "name", "") in (bone_name, bend_bone_name):
+                    obj.vertex_groups.remove(existing_vg)
+            vg_main = obj.vertex_groups.new(name=bone_name)
             n_verts = len(getattr(obj.data, "vertices", ()))
-            if n_verts > 0:
-                vg.add(list(range(n_verts)), 1.0, "REPLACE")
+            if vweights is not None and bend_bone_name and len(vweights) == n_verts:
+                vg_bend = obj.vertex_groups.new(name=bend_bone_name)
+                for idx, wt in enumerate(vweights):
+                    w = min(max(float(wt), 0.0), 1.0)
+                    if 1.0 - w > 1e-5:
+                        vg_main.add([idx], 1.0 - w, "REPLACE")
+                    if w > 1e-5:
+                        vg_bend.add([idx], w, "REPLACE")
+            elif n_verts > 0:
+                vg_main.add(list(range(n_verts)), 1.0, "REPLACE")
 
         if hasattr(obj, "modifiers"):
             mod = obj.modifiers.new("MI_AutoRig", "ARMATURE")
@@ -115,42 +145,72 @@ def generate_rig_in_blender(context, document, session, rig_settings):
     if root_obj is not None and arm_obj.parent != root_obj:
         arm_obj.parent = root_obj
 
-    # Populate edit_bones safely
+    # Populate edit_bones safely with guaranteed mode/selection restoration
     view_layer = getattr(context, "view_layer", None)
     prev_active = view_layer.objects.active if view_layer is not None else None
+    prev_mode = getattr(prev_active, "mode", "OBJECT") if prev_active is not None else "OBJECT"
     prev_hidden = arm_obj.hide_viewport
-    arm_obj.hide_viewport = False
-    if view_layer is not None:
-        view_layer.objects.active = arm_obj
-    if hasattr(bpy, "ops") and hasattr(bpy.ops, "object") and hasattr(bpy.ops.object, "mode_set"):
-        bpy.ops.object.mode_set(mode="EDIT")
+    has_mode_set = hasattr(bpy, "ops") and hasattr(bpy.ops, "object") and hasattr(bpy.ops.object, "mode_set")
 
-    edit_bones = arm_data.edit_bones
-    for eb in list(edit_bones):
-        edit_bones.remove(eb)
+    try:
+        arm_obj.hide_viewport = False
+        if view_layer is not None:
+            view_layer.objects.active = arm_obj
+        if has_mode_set:
+            bpy.ops.object.mode_set(mode="EDIT")
 
-    created_bones = {}
-    for bone in spec.bones:
-        eb = edit_bones.new(bone.name)
-        eb.head = _mi_to_blender_point(bone.head_mi)
-        eb.tail = _mi_to_blender_point(bone.tail_mi)
-        eb["mi_part_name"] = bone.part_name
-        eb["mi_is_bend"] = bone.is_bend
-        eb["mi_is_control"] = bone.is_control
-        created_bones[bone.name] = eb
+        edit_bones = arm_data.edit_bones
+        for eb in list(edit_bones):
+            edit_bones.remove(eb)
 
-    for bone in spec.bones:
-        if bone.parent and bone.parent in created_bones:
-            created_bones[bone.name].parent = created_bones[bone.parent]
-            created_bones[bone.name].use_connect = False
+        created_bones = {}
+        for bone in spec.bones:
+            eb = edit_bones.new(bone.name)
+            eb.head = _mi_to_blender_point(bone.head_mi)
+            eb.tail = _mi_to_blender_point(bone.tail_mi)
+            eb["mi_part_name"] = bone.part_name
+            eb["mi_is_bend"] = bone.is_bend
+            eb["mi_is_control"] = bone.is_control
+            eb["mi_rotation_deg"] = tuple(bone.rotation_deg)
+            eb["mi_scale"] = tuple(bone.scale)
+            created_bones[bone.name] = eb
 
-    if hasattr(bpy, "ops") and hasattr(bpy.ops, "object") and hasattr(bpy.ops.object, "mode_set"):
-        bpy.ops.object.mode_set(mode="OBJECT")
-    if view_layer is not None:
-        view_layer.objects.active = prev_active
-    arm_obj.hide_viewport = prev_hidden
+        for bone in spec.bones:
+            if bone.parent and bone.parent in created_bones:
+                created_bones[bone.name].parent = created_bones[bone.parent]
+                created_bones[bone.name].use_connect = False
+    finally:
+        if has_mode_set:
+            try:
+                bpy.ops.object.mode_set(mode="OBJECT")
+            except Exception:
+                pass
+        if view_layer is not None:
+            view_layer.objects.active = prev_active
+        if has_mode_set and prev_active is not None and prev_mode != "OBJECT":
+            try:
+                bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass
+        arm_obj.hide_viewport = prev_hidden
 
-    bound = _bind_shapes_to_armature(model_uid, arm_obj, spec)
+    # Apply pose transforms (bend angles and part scale) when preserve_transforms is enabled
+    pose = getattr(arm_obj, "pose", None)
+    pose_bones = getattr(pose, "bones", None) if pose is not None else None
+    if pose_bones is not None and getattr(rig_settings, "preserve_transforms", True):
+        for bone in spec.bones:
+            pb = pose_bones.get(bone.name) if hasattr(pose_bones, "get") else None
+            if pb is None:
+                continue
+            if bone.is_bend and any(abs(a) > 1e-6 for a in bone.bend_angle_deg):
+                pb.rotation_mode = "XYZ"
+                pb.rotation_euler = (
+                    math.radians(-bone.bend_angle_deg[0]),
+                    math.radians(bone.bend_angle_deg[1]),
+                    math.radians(-bone.bend_angle_deg[2]),
+                )
+
+    bound = _bind_shapes_to_armature(model_uid, document, arm_obj, spec)
     return arm_obj, spec, bound
 
 

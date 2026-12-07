@@ -44,6 +44,8 @@ class BoneSpec:
     tail_mi: tuple[float, float, float]
     rotation_deg: tuple[float, float, float]
     scale: tuple[float, float, float]
+    world_matrix_mi: tuple[float, ...] = gm.IDENTITY
+    bend_angle_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
     is_bend: bool = False
     is_control: bool = False
     humanoid_role: str | None = None
@@ -184,7 +186,7 @@ def build_rig_spec(
         return spec
 
     used_names: set[str] = set()
-    world_positions: dict[str, tuple[float, float, float]] = {}
+    world_matrices: dict[str, tuple[float, ...]] = {}
 
     # Optional root control bone for Modelbench/Humanoid/Control-enabled rigs
     root_control_name: str | None = None
@@ -199,6 +201,7 @@ def build_rig_spec(
                 tail_mi=(0.0, 0.0, 8.0),
                 rotation_deg=(0.0, 0.0, 0.0),
                 scale=(1.0, 1.0, 1.0),
+                world_matrix_mi=tuple(gm.IDENTITY),
                 is_control=True,
             )
         )
@@ -217,7 +220,7 @@ def build_rig_spec(
         bone_name = _unique_bone_name(desired, used_names)
         spec.part_to_bone[part_name] = bone_name
 
-        # Compute MI-space world head position preserving part pivots
+        # Compute MI-space local transform and accumulate through parent matrix
         if preserve_pivots and parsed_part is not None:
             local_pos = parsed_part.position
         elif preserve_pivots:
@@ -226,27 +229,35 @@ def build_rig_spec(
         else:
             local_pos = (0.0, 0.0, 0.0)
 
-        parent_world = world_positions.get(raw_parent, (0.0, 0.0, 0.0)) if raw_parent else (0.0, 0.0, 0.0)
-        head_mi = (
-            parent_world[0] + local_pos[0],
-            parent_world[1] + local_pos[1],
-            parent_world[2] + local_pos[2],
-        )
-        world_positions[part_name] = head_mi
-
-        direction, length = _part_direction_and_length(parsed_part, raw_part)
-        tail_mi = (
-            head_mi[0] + direction[0] * length,
-            head_mi[1] + direction[1] * length,
-            head_mi[2] + direction[2] * length,
-        )
-
         if preserve_transforms and parsed_part is not None:
             rot_deg = tuple(float(v) for v in parsed_part.rotation)
             scale = tuple(float(v) for v in parsed_part.scale)
+        elif preserve_transforms:
+            rot_raw = raw_part.get("rotation") or (0.0, 0.0, 0.0)
+            sca_raw = raw_part.get("scale") or (1.0, 1.0, 1.0)
+            rot_deg = (float(rot_raw[0]), float(rot_raw[2]), float(rot_raw[1]))
+            scale = (float(sca_raw[0]), float(sca_raw[2]), float(sca_raw[1]))
         else:
             rot_deg = (0.0, 0.0, 0.0)
             scale = (1.0, 1.0, 1.0)
+
+        # ModelPart.position already includes parent.scale; build rigid local matrix
+        # and multiply by parent's accumulated world matrix (row-vector convention: local * parent).
+        local_mat = gm.build(
+            local_pos[0], local_pos[1], local_pos[2],
+            rot_deg[0], rot_deg[1], rot_deg[2],
+            1.0, 1.0, 1.0,
+        )
+        parent_mat = world_matrices.get(raw_parent, gm.IDENTITY) if raw_parent else gm.IDENTITY
+        world_mat = tuple(gm.multiply(local_mat, parent_mat))
+        world_matrices[part_name] = world_mat
+
+        head_mi = gm.position(world_mat)
+        direction, length = _part_direction_and_length(parsed_part, raw_part)
+        tail_mi = gm.transform_point(
+            world_mat,
+            (direction[0] * length, direction[1] * length, direction[2] * length),
+        )
 
         effective_raw_parent = parent_overrides.get(part_name, raw_parent) if rig_type == "CUSTOM" else raw_parent
         if effective_raw_parent and effective_raw_parent in spec.part_to_bone:
@@ -263,6 +274,7 @@ def build_rig_spec(
                 tail_mi=tail_mi,
                 rotation_deg=rot_deg,
                 scale=scale,
+                world_matrix_mi=world_mat,
                 humanoid_role=humanoid_matches.get(part_name),
             )
         )
@@ -277,22 +289,41 @@ def build_rig_spec(
                 parsed_part.bend.part if (parsed_part and parsed_part.bend) else raw_part["bend"].get("part", "upper"),
                 2,
             )
-            bend_head = list(head_mi)
-            bend_head[bend_axis] += bend_offset
-            bend_tail = (
-                bend_head[0] + direction[0] * max(length * 0.5, 2.0),
-                bend_head[1] + direction[1] * max(length * 0.5, 2.0),
-                bend_head[2] + direction[2] * max(length * 0.5, 2.0),
+            bend_local_pos = [0.0, 0.0, 0.0]
+            bend_local_pos[bend_axis] = bend_offset
+            bend_angle_deg = (
+                tuple(float(a) for a in parsed_part.bend.default_angle)
+                if (parsed_part and parsed_part.bend and preserve_transforms)
+                else (0.0, 0.0, 0.0)
             )
+            bend_local_mat = gm.build(
+                bend_local_pos[0], bend_local_pos[1], bend_local_pos[2],
+                0.0, 0.0, 0.0,
+                1.0, 1.0, 1.0,
+            )
+            bend_world_mat = tuple(gm.multiply(bend_local_mat, world_mat))
+            bend_head = gm.position(bend_world_mat)
+            bend_len = max(length * 0.5, 2.0)
+            bend_tail = gm.transform_point(
+                bend_world_mat,
+                (direction[0] * bend_len, direction[1] * bend_len, direction[2] * bend_len),
+            )
+            # Propagate bent world matrix to children locked to this part's bend
+            if parsed_part is not None and parsed_part.bend is not None and preserve_transforms:
+                world_matrices[part_name] = tuple(
+                    gm.multiply(parsed_part.bend_matrix(bend_angle_deg), world_mat)
+                )
             spec.bones.append(
                 BoneSpec(
                     name=bend_name,
                     part_name=part_name,
                     parent=bone_name,
-                    head_mi=(bend_head[0], bend_head[1], bend_head[2]),
+                    head_mi=bend_head,
                     tail_mi=bend_tail,
                     rotation_deg=(0.0, 0.0, 0.0),
                     scale=(1.0, 1.0, 1.0),
+                    world_matrix_mi=bend_world_mat,
+                    bend_angle_deg=bend_angle_deg,
                     is_bend=True,
                 )
             )

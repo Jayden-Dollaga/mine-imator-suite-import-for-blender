@@ -257,6 +257,7 @@ def _build_shape_polys(
     *,
     simplify_bends: bool = False,
     missing_textures: set[str] | None = None,
+    rig_mode: bool = False,
 ):
     tex_name = shape.texture_name or part.texture_name
     tex_path = _resolve_texture_path(tex_name, source_path)
@@ -281,12 +282,18 @@ def _build_shape_polys(
     else:
         sp = geo.gen_plane(shape)
 
-    bend_vec = tuple(part.bend.default_angle) if part.bend is not None else (0.0, 0.0, 0.0)
     bend_style = "blocky" if simplify_bends else "realistic"
-    axis, cuts, fn = shape.transform(bend_vec, bend_style)
-    if simplify_bends and len(cuts) > 2:
-        cuts = [cuts[0], cuts[-1]]
-    sp = geo.apply_transform(sp, axis, cuts, fn)
+    if rig_mode:
+        axis, cuts, fn, wfn = shape.rig_transform(bend_style)
+        if simplify_bends and len(cuts) > 2:
+            cuts = [cuts[0], cuts[-1]]
+        sp = geo.apply_transform(sp, axis, cuts, fn, wfn)
+    else:
+        bend_vec = tuple(part.bend.default_angle) if part.bend is not None else (0.0, 0.0, 0.0)
+        axis, cuts, fn = shape.transform(bend_vec, bend_style)
+        if simplify_bends and len(cuts) > 2:
+            cuts = [cuts[0], cuts[-1]]
+        sp = geo.apply_transform(sp, axis, cuts, fn)
 
     px, py, pz = shape.position
     for poly in sp:
@@ -294,39 +301,46 @@ def _build_shape_polys(
     return sp, tex_path
 
 
-def _populate_mesh_from_polys(mesh, polys, material):
+def _populate_mesh_from_polys(mesh, polys, material, *, return_weights: bool = False):
     valid_polys = [p for p in polys if len(p.verts) >= 3]
     if not valid_polys:
         mesh.clear_geometry()
         mesh.materials.clear()
-        return False
+        return (False, []) if return_weights else False
 
     co = []
     uvl = []
+    wl = []
     sizes = []
     for p in valid_polys:
         co += p.verts[::-1]
         uvl += p.uvs[::-1]
-        sizes.append(len(p.verts))
+        n = len(p.verts)
+        wl += p.weights[::-1] if p.weights else [0.0] * n
+        sizes.append(n)
 
     if np is not None:
         arr = np.asarray(co, dtype=np.float64) * (UNIT_SCALE, -UNIT_SCALE, UNIT_SCALE)
-        keys = np.round(arr, 5)
+        w_arr = np.asarray(wl, dtype=np.float64)
+        keys = np.column_stack((np.round(arr, 5), np.round(w_arr, 3)))
         _k, first, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
         inv = inv.reshape(-1).tolist()
         verts = arr[first].tolist()
+        vweights = w_arr[first].tolist()
     else:
         verts = []
+        vweights = []
         vert_map = {}
         inv = []
-        for vx, vy, vz in co:
+        for (vx, vy, vz), wt in zip(co, wl):
             pt = (vx * UNIT_SCALE, -vy * UNIT_SCALE, vz * UNIT_SCALE)
-            key = (round(pt[0], 5), round(pt[1], 5), round(pt[2], 5))
+            key = (round(pt[0], 5), round(pt[1], 5), round(pt[2], 5), round(float(wt), 3))
             idx = vert_map.get(key)
             if idx is None:
                 idx = len(verts)
                 vert_map[key] = idx
                 verts.append(pt)
+                vweights.append(float(wt))
             inv.append(idx)
 
     faces = []
@@ -343,7 +357,7 @@ def _populate_mesh_from_polys(mesh, polys, material):
     if not faces:
         mesh.clear_geometry()
         mesh.materials.clear()
-        return False
+        return (False, []) if return_weights else False
 
     mesh.clear_geometry()
     mesh.from_pydata(verts, [], faces)
@@ -372,7 +386,7 @@ def _populate_mesh_from_polys(mesh, polys, material):
         mesh.polygons.foreach_set("material_index", [0] * len(faces))
 
     mesh.update()
-    return True
+    return (True, vweights) if return_weights else True
 
 
 def _find_session_objects(model_uid: str):
@@ -424,6 +438,29 @@ def _parse_parts_with_visibility(raw_data: dict, source_path: str | None):
     base_dir = os.path.dirname(source_path) if source_path else None
     model_file = geo.ModelFile(raw_data, "file" if base_dir else "mc", base_dir)
     return raw_parts, model_file
+
+
+def _apply_face_camera_constraint(context, shape_obj, enabled: bool) -> None:
+    constraints = getattr(shape_obj, "constraints", None)
+    if enabled:
+        shape_obj["mi_face_camera"] = True
+        if constraints is not None:
+            existing = next((c for c in constraints if getattr(c, "name", "") == "MI_FaceCamera"), None)
+            cam = getattr(getattr(context, "scene", None), "camera", None)
+            if existing is None:
+                existing = constraints.new("TRACK_TO")
+                existing.name = "MI_FaceCamera"
+                existing.track_axis = "TRACK_NEGATIVE_Y"
+                existing.up_axis = "UP_Z"
+            if cam is not None:
+                existing.target = cam
+    else:
+        if "mi_face_camera" in shape_obj:
+            del shape_obj["mi_face_camera"]
+        if constraints is not None:
+            for c in list(constraints):
+                if getattr(c, "name", "") == "MI_FaceCamera":
+                    constraints.remove(c)
 
 
 def sync_model_to_blender(context, document, session, *, full_rebuild: bool = False):
@@ -549,8 +586,10 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
                     use_cache=bool(perf.material_cache),
                 )
                 _populate_mesh_from_polys(shape_obj.data, polys, mat)
+                _apply_face_camera_constraint(context, shape_obj, parsed_shape.face_camera)
             else:
                 shape_obj.data.clear_geometry()
+                _apply_face_camera_constraint(context, shape_obj, False)
 
     # Clean up deleted shapes and parts
     for key, obj in existing_shapes.items():

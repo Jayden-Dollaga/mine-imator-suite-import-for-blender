@@ -97,8 +97,8 @@ class RigSpecTests(unittest.TestCase):
         by_name = {b.name: b for b in spec.bones}
         head_bone = by_name[spec.part_to_bone["Head"]]
         self.assertEqual(head_bone.parent, spec.part_to_bend_bone["Body"])
-        # Body is at Z=12 with bend offset=6; Head (Z=12, lock_bend=True) sits at Z=12 + (12 - 6) = 18.0
-        self.assertAlmostEqual(head_bone.head_mi[2], 18.0)
+        # Body is at Z=12 with bend offset=6; Head (Z=12, lock_bend=True -> local Z=6) + bend_matrix(+6) = 24.0
+        self.assertAlmostEqual(head_bone.head_mi[2], 24.0)
 
     def test_custom_rig_applies_bone_name_overrides(self):
         doc = ModelDocument.from_data(self.creature)
@@ -110,6 +110,38 @@ class RigSpecTests(unittest.TestCase):
         self.assertEqual(rigging.validate_rig(spec), ())
         self.assertEqual(spec.part_to_bone["Chassis"], "MainHull")
         self.assertEqual(spec.part_to_bone["Antenna_A"], "SensorLeft")
+
+    def test_accumulated_parent_rotation_transforms_child_pivot_and_tail(self):
+        rotated = {
+            "name": "Turret",
+            "parts": [
+                {
+                    "name": "Base",
+                    "position": [0, 0, 0],
+                    "rotation": [0, 0, 90],
+                    "parts": [
+                        {
+                            "name": "Barrel",
+                            "position": [10, 0, 0],
+                            "shapes": [{"type": "block", "from": [0, -1, -1], "to": [8, 1, 1], "uv": [0, 0]}],
+                        }
+                    ],
+                    "shapes": [],
+                }
+            ],
+        }
+        doc = ModelDocument.from_data(rotated)
+        spec = rigging.build_rig_spec(doc, rig_type="HIERARCHY", preserve_pivots=True, preserve_transforms=True)
+        by_name = {b.name: b for b in spec.bones}
+        barrel = by_name[spec.part_to_bone["Barrel"]]
+        # Rotating +90 deg around MI Z (internal Y) rotates local +X (10, 0, 0) to (0, 0, +/-10), not (10, 0, 0)
+        self.assertAlmostEqual(barrel.head_mi[0], 0.0, places=4)
+        self.assertAlmostEqual(abs(barrel.head_mi[2]), 10.0, places=4)
+
+        spec_no_xform = rigging.build_rig_spec(doc, rig_type="HIERARCHY", preserve_pivots=True, preserve_transforms=False)
+        barrel_no_xform = {b.name: b for b in spec_no_xform.bones}[spec_no_xform.part_to_bone["Barrel"]]
+        self.assertAlmostEqual(barrel_no_xform.head_mi[0], 10.0, places=4)
+        self.assertAlmostEqual(barrel_no_xform.head_mi[1], 0.0, places=4)
 
 
 if __name__ == "__main__":

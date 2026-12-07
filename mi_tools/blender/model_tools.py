@@ -79,6 +79,8 @@ def _sync_editor(session):
     try:
         document = _document(session)
         names = document.part_names()
+        raw_doc = document.to_data()
+        session.model_scale = raw_doc.get("scale", (1.0, 1.0, 1.0))
         if session.active_part not in names:
             session.active_part = names[0] if names else ""
         if not session.active_part:
@@ -114,6 +116,7 @@ def _sync_editor(session):
             session.shape_texture_mirror = bool(shape.get("texture_mirror", False))
             session.shape_invert = bool(shape.get("invert", False))
             session.shape_hide_back = bool(shape.get("hide_back", shape.get("hide_backface", False)))
+            session.shape_face_camera = bool(shape.get("face_camera", False))
             session.shape_is_3d = bool(shape.get("3d", False))
             session.shape_inflate = float(shape.get("inflate", 0.0) or 0.0)
             session.shape_bend = shape.get("bend", True) is not False
@@ -132,6 +135,7 @@ def _sync_editor(session):
             session.shape_texture_mirror = False
             session.shape_invert = False
             session.shape_hide_back = False
+            session.shape_face_camera = False
             session.shape_is_3d = False
             session.shape_inflate = 0.0
             session.shape_bend = True
@@ -148,6 +152,7 @@ class MIModelToolsSession(PropertyGroup):
     model_uid: StringProperty(options={"HIDDEN"})
     document_json: StringProperty(options={"HIDDEN"})
     filepath: StringProperty(subtype="FILE_PATH")
+    model_scale: FloatVectorProperty(name="Model scale", size=3, default=(1, 1, 1), min=0.001, max=1000)
     active_part: EnumProperty(name="Active part", items=_part_items)
     active_shape: IntProperty(name="Shape index", default=0, min=0)
     status: StringProperty(default="Open a .mimodel file to begin")
@@ -170,6 +175,7 @@ class MIModelToolsSession(PropertyGroup):
     shape_texture_mirror: BoolProperty(name="Mirror UV", default=False)
     shape_invert: BoolProperty(name="Invert Normals", default=False)
     shape_hide_back: BoolProperty(name="Hide Backfaces", default=False)
+    shape_face_camera: BoolProperty(name="Face Camera", default=False)
     shape_is_3d: BoolProperty(name="3D Plane", default=False)
     shape_inflate: FloatProperty(name="Inflate", default=0.0)
     shape_bend: BoolProperty(name="Enable Bend", default=True)
@@ -210,6 +216,8 @@ class MIModel_OT_open(Operator, ImportHelper):
         session = context.scene.mi_model_tools
         try:
             document = ModelDocument.load(self.filepath)
+            # Allocate a fresh model_uid so opening another .mimodel does not overwrite existing scene models
+            session.model_uid = ""
             model_sync.ensure_model_uid(session)
             session.filepath = document.source_path
             _store(session, document)
@@ -487,6 +495,28 @@ class MIModel_OT_delete_shape(Operator):
             return {"CANCELLED"}
 
 
+class MIModel_OT_apply_model(Operator):
+    bl_idname = "mi_model.apply_model"
+    bl_label = "Apply Model Settings"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.mi_model_tools.document_json)
+
+    def execute(self, context):
+        session = context.scene.mi_model_tools
+        try:
+            document = _document(session)
+            document.set_model_scale(session.model_scale)
+            _store(session, document)
+            model_sync.sync_model_to_blender(context, document, session)
+            session.status = "Applied model scale"
+            return {"FINISHED"}
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
 class MIModel_OT_apply_part(Operator):
     bl_idname = "mi_model.apply_part"
     bl_label = "Apply Part Properties"
@@ -541,6 +571,7 @@ class MIModel_OT_apply_shape(Operator):
                 texture_mirror=session.shape_texture_mirror,
                 invert=session.shape_invert,
                 hide_back=session.shape_hide_back,
+                face_camera=session.shape_face_camera,
                 is_3d=session.shape_is_3d,
                 inflate=session.shape_inflate,
                 bend=session.shape_bend,
@@ -657,6 +688,9 @@ class MIModel_PT_tools(Panel):
             layout.label(text="Invalid session: " + str(exc), icon="ERROR")
             return
         layout.label(text=document.name or "Untitled model", icon="OBJECT_DATA")
+        model_box = layout.box()
+        model_box.prop(session, "model_scale")
+        model_box.operator("mi_model.apply_model", icon="CHECKMARK")
         hierarchy = layout.box()
         hierarchy.label(text="Model hierarchy", icon="OUTLINER")
         _draw_part_tree(hierarchy, document.to_data().get("parts", []), session.active_part)
@@ -716,6 +750,7 @@ class MIModel_PT_tools(Panel):
             flags.prop(session, "shape_texture_mirror")
             flags.prop(session, "shape_invert")
             flags.prop(session, "shape_hide_back")
+            flags.prop(session, "shape_face_camera")
             flags.prop(session, "shape_bend")
             if session.shape_type == "plane":
                 flags.prop(session, "shape_is_3d")
@@ -748,6 +783,7 @@ CLASSES = (
     MIModel_OT_add_shape,
     MIModel_OT_select_shape,
     MIModel_OT_delete_shape,
+    MIModel_OT_apply_model,
     MIModel_OT_apply_part,
     MIModel_OT_apply_shape,
     MIModel_OT_apply_bend,
