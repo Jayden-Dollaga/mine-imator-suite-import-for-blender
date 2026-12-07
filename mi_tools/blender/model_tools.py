@@ -677,7 +677,7 @@ class MIModel_PT_tools(Panel):
         row = layout.row(align=True)
         row.operator("mi_model.open", text="Open", icon="FILE_FOLDER")
         row.operator("mi_model.save", text="Save", icon="FILE_TICK")
-        row.operator("mi_model.save_as", text="Save As", icon="SAVE")
+        row.operator("mi_model.save_as", text="Save As", icon="FILE_TICK")
         row.operator("mi_model.rebuild", text="", icon="FILE_REFRESH")
         layout.label(text=session.status, icon="INFO")
         if not session.document_json:
