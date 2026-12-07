@@ -405,7 +405,7 @@ class BlenderSyncTests(unittest.TestCase):
                     "type": "plane",
                     "3d": True,
                     "from": [0, 0, 0],
-                    "to": [8, 0, 8],
+                    "to": [8, 8, 0],
                     "uv": [0, 0],
                 }],
             }],
@@ -426,6 +426,16 @@ class BlenderSyncTests(unittest.TestCase):
         self.assertGreater(len(polys), 2)
         ys = [vertex[1] for poly in polys for vertex in poly.verts]
         self.assertGreater(max(ys) - min(ys), 0.0)
+
+    def test_image_alpha_sampler_returns_dimensions_for_3d_geometry(self):
+        if self.model_sync.np is None:
+            self.skipTest("NumPy is unavailable")
+        pixels = [1.0, 1.0, 1.0, 0.25] * 4
+        image = types.SimpleNamespace(size=(2, 2), pixels=pixels)
+        alpha_data = self.model_sync._image_alpha_sampler(image)
+        self.assertEqual(alpha_data[:2], (2, 2))
+        self.assertTrue(callable(alpha_data[2]))
+        self.assertAlmostEqual(alpha_data[2](0, 0), 0.25)
 
     def test_model_material_applies_mix_add_and_principled_properties(self):
         key = self.mi_geometry.MatKey(
