@@ -1457,9 +1457,13 @@ def register():
     bpy.types.Scene.mi_environment = PointerProperty(type=MIBRIDGE_PG_environment)
     bpy.types.TOPBAR_MT_file_import.append(_menu_import)
     render_export.register()
+    from .mi_tools.blender import model_tools
+    model_tools.register()
 
 
 def unregister():
+    from .mi_tools.blender import model_tools
+    model_tools.unregister()
     render_export.unregister()
     bpy.types.TOPBAR_MT_file_import.remove(_menu_import)
     del bpy.types.Scene.mi_bridge
