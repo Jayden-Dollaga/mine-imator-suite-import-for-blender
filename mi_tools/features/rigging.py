@@ -247,6 +247,7 @@ def build_rig_spec(
 
     used_names: set[str] = set()
     world_matrices: dict[str, tuple[float, ...]] = {}
+    bent_world_matrices: dict[str, tuple[float, ...]] = {}
 
     # Optional root control bone for Modelbench/Humanoid/Control-enabled rigs
     root_control_name: str | None = None
@@ -308,9 +309,18 @@ def build_rig_spec(
             rot_deg[0], rot_deg[1], rot_deg[2],
             1.0, 1.0, 1.0,
         )
-        parent_mat = world_matrices.get(effective_parent, gm.IDENTITY) if effective_parent else gm.IDENTITY
+        is_lock_bend = parsed_part.lock_bend if parsed_part is not None else (raw_part.get("lock_bend", True) is not False)
+        if effective_parent:
+            parent_mat = (
+                bent_world_matrices.get(effective_parent, world_matrices.get(effective_parent, gm.IDENTITY))
+                if is_lock_bend
+                else world_matrices.get(effective_parent, gm.IDENTITY)
+            )
+        else:
+            parent_mat = gm.IDENTITY
         world_mat = tuple(gm.multiply(local_mat, parent_mat))
         world_matrices[part_name] = world_mat
+        bent_world_matrices[part_name] = world_mat
 
         head_mi = gm.position(world_mat)
         direction, length = _part_direction_and_length(parsed_part, raw_part)
@@ -368,8 +378,8 @@ def build_rig_spec(
                 (direction[0] * bend_len, direction[1] * bend_len, direction[2] * bend_len),
             )
             # Propagate bent world matrix to children locked to this part's bend
-            if parsed_part is not None and parsed_part.bend is not None and preserve_transforms:
-                world_matrices[part_name] = tuple(
+            if parsed_part is not None and parsed_part.bend is not None:
+                bent_world_matrices[part_name] = tuple(
                     gm.multiply(parsed_part.bend_matrix(bend_angle_deg), world_mat)
                 )
             spec.bones.append(

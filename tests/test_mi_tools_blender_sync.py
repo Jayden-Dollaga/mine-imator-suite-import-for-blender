@@ -198,6 +198,12 @@ def _install_fake_blender():
         def select_set(self, val):
             self.selected = bool(val)
 
+        @property
+        def matrix_world(self):
+            if self.parent is None:
+                return self.matrix_basis
+            return self.parent.matrix_world @ self.matrix_basis
+
     class _FakeUVLoopData(list):
         def foreach_set(self, attr, seq):
             self[:] = list(seq)
@@ -437,6 +443,8 @@ class BlenderSyncTests(unittest.TestCase):
         cls.mi_material = import_module(pkg_name + ".mi_tools.blender.materials")
         cls.blender_rigging = import_module(pkg_name + ".mi_tools.blender.rigging")
         cls.blender_facial_rigging = import_module(pkg_name + ".mi_tools.blender.facial_rigging")
+        cls.mi_data = import_module(pkg_name + ".mi_data")
+        cls.gm_math = import_module(pkg_name + ".gm_math")
 
     @classmethod
     def tearDownClass(cls):
@@ -806,6 +814,99 @@ class BlenderSyncTests(unittest.TestCase):
         self.assertTrue(any(c.name == "MI_FaceCamera" for c in mouth_shape.constraints))
         self.assertFalse(any(m.name == "MI_FaceRig" for m in mouth_shape.modifiers))
         self.assertTrue(any(m.name == "MI_AutoRig" for m in mouth_shape.modifiers))
+
+    def test_modelbench_humanoid_positioning_matches_mineimator_evaluator(self):
+        humanoid = {
+            "name": "Steve",
+            "scale": [1.5, 1.5, 1.5],
+            "parts": [
+                {
+                    "name": "Root",
+                    "position": [0, 0, 0],
+                    "parts": [
+                        {
+                            "name": "Body",
+                            "position": [0, 12, 0],
+                            "rotation": [0, 15, 0],
+                            "bend": {"part": "upper", "offset": 6, "axis": ["x"], "angle": [20]},
+                            "shapes": [{"type": "block", "from": [-4, 0, -2], "to": [4, 12, 2], "uv": [16, 16]}],
+                            "parts": [
+                                {
+                                    "name": "Head",
+                                    "position": [0, 12, 0],
+                                    "shapes": [{"type": "block", "from": [-4, 0, -4], "to": [4, 8, 4], "uv": [0, 0]}],
+                                    "parts": [
+                                        {
+                                            "name": "Hat",
+                                            "position": [0, 8, 0],
+                                            "rotation": [10, 0, 0],
+                                            "shapes": [{"type": "block", "from": [-4, 0, -4], "to": [4, 2, 4], "position": [0, 1, 0], "uv": [32, 0]}],
+                                        }
+                                    ],
+                                },
+                                {
+                                    "name": "Left_Arm",
+                                    "position": [6, 10, 0],
+                                    "scale": [1, 1.2, 1],
+                                    "shapes": [{"type": "block", "from": [-2, -10, -2], "to": [2, 2, 2], "uv": [40, 16]}],
+                                },
+                                {
+                                    "name": "Backpack",
+                                    "position": [0, 6, 2],
+                                    "lock_bend": False,
+                                    "shapes": [{"type": "block", "from": [-3, -4, 0], "to": [3, 4, 2], "uv": [0, 0]}],
+                                },
+                            ],
+                        },
+                        {
+                            "name": "Left_Leg",
+                            "position": [2, 12, 0],
+                            "bend": {"part": "lower", "offset": -6, "axis": ["x"], "angle": [0]},
+                            "shapes": [{"type": "block", "from": [-2, -12, -2], "to": [2, 0, 2], "uv": [0, 16]}],
+                            "parts": [
+                                {
+                                    "name": "Left_Shoe",
+                                    "position": [0, -12, 0],
+                                    "shapes": [{"type": "block", "from": [-2, 0, -3], "to": [2, 2, 2], "uv": [0, 0]}],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ],
+        }
+        doc = self.ModelDocument.from_data(humanoid)
+        sess = types.SimpleNamespace(model_uid="steve1", filepath="", document_json="", status="")
+        self.model_sync.sync_model_to_blender(self.context, doc, sess)
+
+        # Evaluate the same .mimodel using Mine-imator's reference mi_data.Project + evaluate()
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            model_path = pathlib.Path(folder) / "steve.mimodel"
+            model_path.write_text(json.dumps(humanoid), encoding="utf-8")
+            proj = self.mi_data.Project(str(model_path))
+        parsed_model = doc.model
+        part_lookup = lambda tl: parsed_model.part_map.get(tl.model_part_name)
+        states = self.mi_data.evaluate(proj, 0, part_lookup, ik=False)
+
+        tl_by_part = {tl.model_part_name: tl.id for tl in proj.order if tl.type == "bodypart"}
+        part_objs = {
+            o.get("mi_part_name"): o
+            for o in self.bpy.data.objects
+            if o.get("mi_model_uid") == "steve1" and o.get("mi_model_role") == "part"
+        }
+
+        for part_name, tl_id in tl_by_part.items():
+            expected_bl = self.model_sync._gm_to_blender_matrix(states[tl_id].matrix_render)
+            actual_bl = part_objs[part_name].matrix_world
+            for r in range(4):
+                for c in range(4):
+                    self.assertAlmostEqual(
+                        actual_bl[r][c],
+                        expected_bl[r][c],
+                        places=4,
+                        msg=f"Part {part_name!r} matrix_world[{r}][{c}] mismatch",
+                    )
 
 
 if __name__ == "__main__":

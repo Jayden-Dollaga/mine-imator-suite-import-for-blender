@@ -515,13 +515,16 @@ def sync_model_to_blender(context, document, session, *, full_rebuild: bool = Fa
             part_obj.matrix_parent_inverse = Matrix.Identity(4)
 
         parsed_part = model_file.part_map.get(part_name)
+        parsed_parent = model_file.part_map.get(parent_name) if parent_name else None
         if parsed_part is not None:
-            pos = parsed_part.position
-            rot = parsed_part.rotation
+            local_m = gm.create(parsed_part.position, parsed_part.rotation, (1.0, 1.0, 1.0))
+            if parsed_parent is not None and parsed_parent.bend is not None and parsed_part.lock_bend:
+                local_m = gm.multiply(local_m, parsed_parent.bend_matrix(parsed_parent.bend.default_angle))
+            part_obj.matrix_basis = _gm_to_blender_matrix(local_m)
         else:
-            pos = raw_part.get("position", (0.0, 0.0, 0.0))
-            rot = raw_part.get("rotation", (0.0, 0.0, 0.0))
-        part_obj.matrix_basis = _mi_local_basis(pos, rot)
+            pos = geo.point3d(raw_part.get("position"), (0.0, 0.0, 0.0))
+            rot = geo.point3d(raw_part.get("rotation"), (0.0, 0.0, 0.0))
+            part_obj.matrix_basis = _mi_local_basis(pos, rot)
 
         visible = raw_part.get("visible", True) is not False
         part_obj.hide_viewport = not visible
