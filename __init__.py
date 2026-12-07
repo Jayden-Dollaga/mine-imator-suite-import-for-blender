@@ -591,6 +591,8 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
     }
     if settings.mineimator_suite:
         categories.add("environment")
+    perf = getattr(context.scene, "mi_performance", None)
+    import_hidden = settings.import_hidden and not bool(getattr(perf, "skip_hidden_on_import", False))
     return ImportOptions(
         categories=categories,
         mineimator_path=bpy.path.abspath(settings.mineimator_path) if settings.mineimator_path else "",
@@ -607,7 +609,7 @@ def _options(settings: MIBRIDGE_PG_settings) -> ImportOptions:
         project_tempo=settings.project_tempo,
         scene_fps=settings.scene_fps,
         unit_scale=settings.unit_scale,
-        import_hidden=settings.import_hidden,
+        import_hidden=import_hidden,
         pack_textures=settings.pack_textures,
         merge_vertices=settings.merge_vertices,
         depth_masks=settings.depth_masks,

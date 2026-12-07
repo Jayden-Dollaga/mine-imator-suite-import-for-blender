@@ -158,6 +158,59 @@ class ModelDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "destination"):
             ModelDocument.from_data(self.sample).save()
 
+    def test_rename_part_visibility_flags_and_color_inheritance(self):
+        document = ModelDocument.from_data(self.sample)
+        document.rename_part("Body", "Torso")
+        self.assertIn("Torso", document.part_names())
+        self.assertNotIn("Body", document.part_names())
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            document.rename_part("Torso", "Root")
+
+        document.set_visible("Torso", False)
+        self.assertFalse(document.get_part("Torso")["visible"])
+        document.set_visible("Torso", True)
+        self.assertNotIn("visible", document.get_part("Torso"))
+
+        document.set_visible("Torso", False, shape_index=0)
+        self.assertFalse(document.get_shape("Torso", 0)["visible"])
+        document.set_shape_flags(
+            "Torso", 0,
+            texture_mirror=True,
+            invert=True,
+            hide_back=True,
+            inflate=0.5,
+            bend=False,
+        )
+        shape = document.get_shape("Torso", 0)
+        self.assertTrue(shape["texture_mirror"])
+        self.assertTrue(shape["invert"])
+        self.assertTrue(shape["hide_back"])
+        self.assertEqual(shape["inflate"], 0.5)
+        self.assertFalse(shape["bend"])
+
+        document.set_bend("Torso", {"part": "upper", "offset": 4, "axis": ["x"], "angle": [15]})
+        self.assertEqual(document.get_part("Torso")["bend"]["part"], "upper")
+        document.set_bend("Torso", {"part": "lower", "offset": 2, "axis": ["z"], "angle": [10]})
+        self.assertEqual(document.get_part("Torso")["bend"]["part"], "lower")
+
+        document.set_model_scale([1.5, 1.5, 1.5])
+        self.assertEqual(document.to_data()["scale"], [1.5, 1.5, 1.5])
+        document.set_model_scale([1, 1, 1])
+        self.assertNotIn("scale", document.to_data())
+
+        color = document.effective_color("Torso", 0)
+        self.assertEqual(color["color_blend"], (1.0, 1.0, 1.0))
+        self.assertEqual(color["color_alpha"], 1.0)
+
+    def test_rejects_malformed_transforms_and_flags(self):
+        document = ModelDocument.from_data(self.sample)
+        with self.assertRaisesRegex(ValueError, "non-zero"):
+            document.set_transform("Body", scale=[1, 0, 1])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            document.set_shape_flags("Body", 0, inflate=float("nan"))
+        with self.assertRaisesRegex(ValueError, "Bend part"):
+            document.set_bend("Body", {"part": "diagonal", "offset": 1, "axis": ["x"]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2710,7 +2710,8 @@ class Importer:
 
         removed = 0
         for curve in Importer._action_fcurves(owner):
-            if curve.data_path not in {"location", "rotation_euler", "rotation_quaternion", "scale"}:
+            leaf_path = curve.data_path.rsplit(".", 1)[-1]
+            if leaf_path not in {"location", "rotation_euler", "rotation_quaternion", "scale"}:
                 continue
             curve.update()
             points = sorted(curve.keyframe_points, key=lambda point: float(point.co.x))
@@ -3263,17 +3264,21 @@ class Importer:
             for frame in sorted(all_frames)
         }
 
+        worlds_by_frame = {}
         inserted = 0
         for timeline, obj, own_frames, inherited_frames in animated:
             obj.rotation_mode = "QUATERNION"
             previous_rotation = None
             for frame in sorted(own_frames):
                 states = frame_states[frame]
-                worlds = {
-                    tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
-                    for tid in self.objects
-                    if tid in states and tid not in self.rig_meshes
-                }
+                worlds = worlds_by_frame.get(frame)
+                if worlds is None:
+                    worlds = {
+                        tid: decompose(self.conv.matrix(states[tid].matrix_render))[0]
+                        for tid in self.objects
+                        if tid in states and tid not in self.rig_meshes
+                    }
+                    worlds_by_frame[frame] = worlds
                 world = worlds.get(timeline.id)
                 if world is None:
                     continue

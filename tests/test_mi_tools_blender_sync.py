@@ -1,0 +1,427 @@
+"""Headless Python unit tests for MI Tools Blender sync, editor sync, and bend parity."""
+
+import json
+import math
+import pathlib
+import sys
+import types
+import unittest
+from importlib import import_module
+
+
+def _install_fake_blender():
+    """Create a minimal in-memory bpy + mathutils mock for headless unit tests."""
+
+    class _FakeMatrix:
+        def __init__(self, rows=None):
+            if rows is None:
+                self.rows = [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+            else:
+                self.rows = [list(r) for r in rows]
+
+        @classmethod
+        def Identity(cls, size=4):
+            return cls()
+
+        @classmethod
+        def Diagonal(cls, diag):
+            m = [[0.0] * 4 for _ in range(4)]
+            for i, v in enumerate(diag):
+                m[i][i] = float(v)
+            return cls(m)
+
+        def __matmul__(self, other):
+            out = [[0.0] * 4 for _ in range(4)]
+            for i in range(4):
+                for j in range(4):
+                    out[i][j] = sum(self.rows[i][k] * other.rows[k][j] for k in range(4))
+            return _FakeMatrix(out)
+
+        def __getitem__(self, idx):
+            return self.rows[idx]
+
+        def copy(self):
+            return _FakeMatrix(self.rows)
+
+    class _FakeVector:
+        def __init__(self, v):
+            self.v = tuple(v)
+
+    class _FakeCollectionList(list):
+        def get(self, name):
+            for item in self:
+                if getattr(item, "name", None) == name:
+                    return item
+            return None
+
+        def new(self, name, *args):
+            raise NotImplementedError
+
+        def link(self, obj):
+            if obj not in self:
+                self.append(obj)
+
+        def remove(self, obj, do_unlink=False):
+            if obj in self:
+                list.remove(self, obj)
+
+    class _FakeObject(dict):
+        def __init__(self, name, data=None):
+            super().__init__()
+            self.name = name
+            self.data = data
+            self.parent = None
+            self.matrix_parent_inverse = _FakeMatrix.Identity(4)
+            self.matrix_basis = _FakeMatrix.Identity(4)
+            self.hide_viewport = False
+            self.hide_render = False
+            self.empty_display_type = "PLAIN_AXES"
+            self.empty_display_size = 1.0
+            self.selected = False
+            if data is not None and hasattr(data, "users"):
+                data.users += 1
+
+        def select_set(self, val):
+            self.selected = bool(val)
+
+    class _FakeUVLoopData(list):
+        def foreach_set(self, attr, seq):
+            self[:] = list(seq)
+
+    class _FakeUVLayer:
+        def __init__(self, name):
+            self.name = name
+            self.data = _FakeUVLoopData()
+
+    class _FakeUVLayers(list):
+        def get(self, name):
+            for item in self:
+                if item.name == name:
+                    return item
+            return None
+
+        def new(self, name="UVMap"):
+            layer = _FakeUVLayer(name)
+            self.append(layer)
+            return layer
+
+    class _FakePolygons(list):
+        def foreach_set(self, attr, seq):
+            pass
+
+    class _FakeMesh:
+        def __init__(self, name):
+            self.name = name
+            self.users = 0
+            self.verts = []
+            self.faces = []
+            self.uv_layers = _FakeUVLayers()
+            self.materials = _FakeCollectionList()
+            self.polygons = _FakePolygons()
+
+        def clear_geometry(self):
+            self.verts = []
+            self.faces = []
+
+        def from_pydata(self, verts, edges, faces):
+            self.verts = list(verts)
+            self.faces = list(faces)
+
+        def update(self):
+            pass
+
+    class _FakeNodeInput:
+        def __init__(self, name):
+            self.name = name
+            self.default_value = None
+
+    class _FakeNodeOutput:
+        def __init__(self, name):
+            self.name = name
+
+    class _FakeNode:
+        def __init__(self, ntype):
+            self.type = ntype
+            self.location = (0, 0)
+            self.data_type = "RGBA"
+            self.blend_type = "MIX"
+            self.operation = "MULTIPLY"
+            self.image = None
+            self.interpolation = "Linear"
+            self.extension = "REPEAT"
+            self.inputs = {
+                "Base Color": _FakeNodeInput("Base Color"),
+                "Alpha": _FakeNodeInput("Alpha"),
+                "Roughness": _FakeNodeInput("Roughness"),
+                "Emission Color": _FakeNodeInput("Emission Color"),
+                "Emission Strength": _FakeNodeInput("Emission Strength"),
+                "Factor": _FakeNodeInput("Factor"),
+                "A": _FakeNodeInput("A"),
+                "B": _FakeNodeInput("B"),
+                0: _FakeNodeInput("0"),
+                1: _FakeNodeInput("1"),
+            }
+            self.outputs = {
+                "Color": _FakeNodeOutput("Color"),
+                "Alpha": _FakeNodeOutput("Alpha"),
+                "Result": _FakeNodeOutput("Result"),
+                "Value": _FakeNodeOutput("Value"),
+                0: _FakeNodeOutput("0"),
+            }
+
+    class _FakeNodeTree:
+        def __init__(self):
+            self.nodes = _FakeNodeList()
+            self.links = _FakeLinkList()
+
+    class _FakeNodeList(list):
+        def new(self, ntype):
+            node = _FakeNode(ntype)
+            self.append(node)
+            return node
+
+    class _FakeLinkList(list):
+        def new(self, src, dst):
+            self.append((src, dst))
+
+    class _FakeMaterial:
+        def __init__(self, name):
+            self.name = name
+            self.use_nodes = True
+            self.surface_render_method = "DITHERED"
+            self.blend_method = "HASHED"
+            self.show_transparent_back = True
+            self.use_backface_culling = False
+            self.diffuse_color = (1, 1, 1, 1)
+            self.node_tree = _FakeNodeTree()
+
+    class _FakeCollection:
+        def __init__(self, name):
+            self.name = name
+            self.objects = _FakeCollectionList()
+            self.children = _FakeCollectionList()
+
+    class _FakeObjects(_FakeCollectionList):
+        def new(self, name, data):
+            obj = _FakeObject(name, data)
+            self.append(obj)
+            return obj
+
+    class _FakeMeshes(_FakeCollectionList):
+        def new(self, name):
+            mesh = _FakeMesh(name)
+            self.append(mesh)
+            return mesh
+
+    class _FakeMaterials(_FakeCollectionList):
+        def new(self, name):
+            mat = _FakeMaterial(name)
+            self.append(mat)
+            return mat
+
+    class _FakeCollections(_FakeCollectionList):
+        def new(self, name):
+            coll = _FakeCollection(name)
+            self.append(coll)
+            return coll
+
+    class _FakeImages(_FakeCollectionList):
+        def load(self, filepath, check_existing=True):
+            return None
+
+    fake_bpy = types.ModuleType("bpy")
+    fake_bpy.data = types.SimpleNamespace(
+        objects=_FakeObjects(),
+        meshes=_FakeMeshes(),
+        materials=_FakeMaterials(),
+        collections=_FakeCollections(),
+        images=_FakeImages(),
+    )
+    fake_bpy.types = types.SimpleNamespace(
+        Mesh=_FakeMesh,
+        Object=_FakeObject,
+        Material=_FakeMaterial,
+        Collection=_FakeCollection,
+        Operator=type("Operator", (), {}),
+        Panel=type("Panel", (), {}),
+        PropertyGroup=type("PropertyGroup", (), {}),
+        Scene=type("Scene", (), {}),
+    )
+    fake_bpy.props = types.SimpleNamespace(
+        BoolProperty=lambda **kw: None,
+        EnumProperty=lambda **kw: None,
+        FloatProperty=lambda **kw: None,
+        FloatVectorProperty=lambda **kw: None,
+        IntProperty=lambda **kw: None,
+        PointerProperty=lambda **kw: None,
+        StringProperty=lambda **kw: None,
+    )
+    fake_bpy.path = types.SimpleNamespace(abspath=lambda p: p)
+    fake_bpy.utils = types.SimpleNamespace(register_class=lambda c: None, unregister_class=lambda c: None)
+
+    fake_bpy_extras = types.ModuleType("bpy_extras")
+    fake_io_utils = types.ModuleType("bpy_extras.io_utils")
+    fake_io_utils.ExportHelper = type("ExportHelper", (), {})
+    fake_io_utils.ImportHelper = type("ImportHelper", (), {})
+    fake_bpy_extras.io_utils = fake_io_utils
+
+    fake_mathutils = types.ModuleType("mathutils")
+    fake_mathutils.Matrix = _FakeMatrix
+    fake_mathutils.Vector = _FakeVector
+    fake_mathutils.Euler = lambda *a, **kw: None
+
+    return fake_bpy, fake_bpy_extras, fake_io_utils, fake_mathutils
+
+
+class BlenderSyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._saved_modules = {
+            name: sys.modules.get(name)
+            for name in ("bpy", "bpy.props", "bpy.types", "bpy_extras", "bpy_extras.io_utils", "mathutils")
+        }
+        fake_bpy, fake_bpy_extras, fake_io_utils, fake_mathutils = _install_fake_blender()
+        sys.modules["bpy"] = fake_bpy
+        sys.modules["bpy.props"] = fake_bpy.props
+        sys.modules["bpy.types"] = fake_bpy.types
+        sys.modules["bpy_extras"] = fake_bpy_extras
+        sys.modules["bpy_extras.io_utils"] = fake_io_utils
+        sys.modules["mathutils"] = fake_mathutils
+
+        root = pathlib.Path(__file__).resolve().parents[1]
+        pkg_name = "_mi_tools_sync_test_pkg"
+        pkg = types.ModuleType(pkg_name)
+        pkg.__path__ = [str(root)]
+        sys.modules[pkg_name] = pkg
+
+        cls.bpy = fake_bpy
+        cls.ModelDocument = import_module(pkg_name + ".mi_tools.features").ModelDocument
+        cls.model_sync = import_module(pkg_name + ".mi_tools.blender.model_sync")
+        cls.model_tools = import_module(pkg_name + ".mi_tools.blender.model_tools")
+        cls.mi_geometry = import_module(pkg_name + ".mi_geometry")
+
+    @classmethod
+    def tearDownClass(cls):
+        for name, orig in cls._saved_modules.items():
+            if orig is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = orig
+
+    def setUp(self):
+        self.bpy.data.objects.clear()
+        self.bpy.data.meshes.clear()
+        self.bpy.data.materials.clear()
+        self.bpy.data.collections.clear()
+        scene_coll = self.bpy.data.collections.new("Scene Collection")
+        self.context = types.SimpleNamespace(
+            scene=types.SimpleNamespace(collection=scene_coll),
+            view_layer=types.SimpleNamespace(objects=types.SimpleNamespace(active=None), update=lambda: None),
+        )
+        self.session = types.SimpleNamespace(model_uid="testuid1", filepath="", document_json="")
+        self.sample = {
+            "name": "Hero",
+            "texture_size": [64, 32],
+            "parts": [
+                {
+                    "name": "Root",
+                    "parts": [
+                        {
+                            "name": "Arm",
+                            "position": [4, 2, 0],
+                            "rotation": [0, 90, 0],
+                            "bend": {"part": "lower", "offset": 4, "axis": ["x"], "angle": [30]},
+                            "shapes": [
+                                {
+                                    "type": "block",
+                                    "from": [-2, -2, -6],
+                                    "to": [2, 2, 6],
+                                    "uv": [0, 16],
+                                }
+                            ],
+                        }
+                    ],
+                    "shapes": [],
+                }
+            ],
+        }
+
+    def test_sync_builds_hierarchy_and_updates_in_place(self):
+        doc = self.ModelDocument.from_data(self.sample)
+        root_obj = self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        self.assertEqual(root_obj.name, "Hero")
+        # Root empty + Root part + Arm part + Arm shape 0 = 4 objects
+        self.assertEqual(len(self.bpy.data.objects), 4)
+
+        arm_obj = next(o for o in self.bpy.data.objects if o.get("mi_part_name") == "Arm" and o.get("mi_model_role") == "part")
+        shape_obj = next(o for o in self.bpy.data.objects if o.get("mi_model_role") == "shape")
+        self.assertEqual(arm_obj.parent.name, "Root")
+        self.assertEqual(shape_obj.parent, arm_obj)
+        self.assertGreater(len(shape_obj.data.verts), 0)
+        self.assertGreater(len(shape_obj.data.faces), 0)
+        self.assertIsNotNone(shape_obj.data.uv_layers.get("UVMap"))
+
+        # Update transform & shape in place -> object identities must be preserved (no duplication)
+        doc.set_transform("Arm", position=[8, 0, 0])
+        doc.update_shape("Arm", 0, {"to": [4, 4, 8]})
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        self.assertEqual(len(self.bpy.data.objects), 4)
+        arm_after = next(o for o in self.bpy.data.objects if o.get("mi_part_name") == "Arm" and o.get("mi_model_role") == "part")
+        self.assertIs(arm_after, arm_obj)
+
+        # Delete part -> removes Arm and its shape
+        doc.delete_part("Arm", recursive=True)
+        self.model_sync.sync_model_to_blender(self.context, doc, self.session)
+        self.assertEqual(len(self.bpy.data.objects), 2)
+
+        # Clear model -> removes remaining objects
+        removed = self.model_sync.clear_model_from_blender(self.session.model_uid)
+        self.assertEqual(removed, 2)
+        self.assertEqual(len(self.bpy.data.objects), 0)
+
+    def test_editor_sync_converts_degrees_to_radians_and_normalizes_bend(self):
+        doc = self.ModelDocument.from_data(self.sample)
+        session = types.SimpleNamespace(
+            model_uid="testuid2",
+            filepath="",
+            document_json=doc.to_json(),
+            active_part="Arm",
+            active_shape=0,
+            status="",
+        )
+        self.model_tools._sync_editor(session)
+        self.assertAlmostEqual(session.part_rotation[1], math.radians(90.0), places=5)
+        self.assertEqual(session.bend_part, "lower")
+        self.assertEqual(session.bend_axis, "X")
+        self.assertEqual(self.model_tools._normalize_bend_axis(["z", "x"]), "XZ")
+        self.model_tools._normalize_bend_part("top")
+        self.assertEqual(self.model_tools._normalize_bend_part("top"), "upper")
+        self.assertEqual(self.model_tools._normalize_bend_part("bottom"), "lower")
+
+    def test_geometry_handles_upper_lower_and_top_bottom_aliases(self):
+        for bend_part in ("upper", "lower", "top", "bottom"):
+            data = {
+                "name": "AliasTest",
+                "parts": [
+                    {
+                        "name": "Limb",
+                        "bend": {"part": bend_part, "offset": 4, "axis": ["x"], "angle": [30]},
+                        "shapes": [{"type": "block", "from": [-2, 0, -2], "to": [2, 12, 2], "uv": [0, 0]}],
+                    }
+                ],
+            }
+            mf = self.mi_geometry.ModelFile.load_data(data)
+            self.assertIsNotNone(mf.parts[0].bend)
+            polys = self.mi_geometry.gen_block(mf.parts[0].shapes[0])
+            axis, cuts, fn = mf.parts[0].shapes[0].transform((30.0, 0.0, 0.0), "realistic")
+            bent = self.mi_geometry.apply_transform(polys, axis, cuts, fn)
+            self.assertGreater(len(bent), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -85,7 +85,12 @@ def tri(a, b, c, ta, tb, tc, invert=False):
 # Modelos (.mimodel)
 # ---------------------------------------------------------------------------
 
-PART_AXIS = {'right': X, 'left': X, 'front': Y, 'back': Y, 'upper': Z, 'lower': Z}
+PART_AXIS = {
+    'right': X, 'left': X,
+    'front': Y, 'back': Y,
+    'upper': Z, 'lower': Z,
+    'top': Z, 'bottom': Z,
+}
 AXIS_NAME = {'x': X, 'z': Y, 'y': Z}
 
 
@@ -430,7 +435,7 @@ class ModelShape:
         x1 = self.frm[segaxis]
         size = self.to[segaxis] - x1
         bendstart = (part.bend.offset - (self.position[segaxis] + x1)) - bendsize / 2
-        invangle = bp in ('lower', 'back', 'left')
+        invangle = bp in ('lower', 'bottom', 'back', 'left')
         n = max(int(math.ceil(detail)), 4)
         cuts = []
         for k in range(n + 1):
@@ -481,7 +486,7 @@ class ModelShape:
         size = self.to[segaxis] - x1
         bendstart = (part.bend.offset - (self.position[segaxis] + x1)) - bendsize / 2
         bendend = bendstart + bendsize
-        invangle = bp in ('lower', 'back', 'left')
+        invangle = bp in ('lower', 'bottom', 'back', 'left')
 
         n = max(int(math.ceil(detail)), 4)
         cuts = []

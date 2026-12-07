@@ -18,7 +18,9 @@ from typing import Any
 from ..core import model_geometry
 
 
-PART_BEND_AXES = ("top", "bottom", "front", "back", "left", "right")
+PART_BEND_AXES = ("upper", "lower", "front", "back", "left", "right")
+PART_BEND_ALIASES = ("top", "bottom")
+VALID_BEND_PARTS = PART_BEND_AXES + PART_BEND_ALIASES
 SHAPE_TYPES = ("block", "plane")
 _MISSING = object()
 
@@ -225,6 +227,17 @@ class ModelDocument:
                 raise IndexError("Part insertion index is out of range")
             new_siblings.insert(index, part)
 
+    def rename_part(self, old_name: str, new_name: str) -> str:
+        if not isinstance(new_name, str) or not new_name.strip():
+            raise ValueError("Part name must be a non-empty string")
+        part, _parent = self._find_part_entry(old_name)
+        if new_name == old_name:
+            return new_name
+        if new_name in self.part_names():
+            raise ValueError("A part named %r already exists" % new_name)
+        part["name"] = new_name
+        return new_name
+
     # -- shape editing -----------------------------------------------------
 
     def _find_shape(self, part_name: str, shape_index: int) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -315,7 +328,7 @@ class ModelDocument:
             raise TypeError("Bend settings must be a dictionary or None")
         result = copy.deepcopy(bend)
         axis = result.get("part")
-        if axis not in PART_BEND_AXES:
+        if axis not in VALID_BEND_PARTS:
             raise ValueError("Bend part must be one of: %s" % ", ".join(PART_BEND_AXES))
         if ("offset" not in result or isinstance(result["offset"], bool)
                 or not isinstance(result["offset"], (int, float))
@@ -391,6 +404,113 @@ class ModelDocument:
 
     def set_floor_box_uvs(self, enabled: bool) -> None:
         self._data["floor_box_uvs"] = bool(enabled)
+
+    def set_model_scale(self, scale: Any) -> None:
+        vector = _vector(scale, 3, "Model scale")
+        if any(abs(component) < 1e-12 for component in vector):
+            raise ValueError("Scale components must be non-zero")
+        if vector == [1.0, 1.0, 1.0]:
+            self._data.pop("scale", None)
+        else:
+            self._data["scale"] = vector
+
+    def set_visible(self, target: str, visible: bool, *, shape_index: int | None = None) -> None:
+        if shape_index is None:
+            item, _parent = self._find_part_entry(target)
+        else:
+            _part, item = self._find_shape(target, shape_index)
+        if visible:
+            item.pop("visible", None)
+        else:
+            item["visible"] = False
+
+    def set_shape_flags(
+        self,
+        part_name: str,
+        shape_index: int,
+        *,
+        texture_mirror: Any = _MISSING,
+        invert: Any = _MISSING,
+        hide_front: Any = _MISSING,
+        hide_back: Any = _MISSING,
+        face_camera: Any = _MISSING,
+        is_3d: Any = _MISSING,
+        inflate: Any = _MISSING,
+        bend: Any = _MISSING,
+        use_model_color: Any = _MISSING,
+    ) -> None:
+        _part, shape = self._find_shape(part_name, shape_index)
+        bool_fields = (
+            ("texture_mirror", texture_mirror, False),
+            ("invert", invert, False),
+            ("hide_front", hide_front, False),
+            ("hide_back", hide_back, False),
+            ("face_camera", face_camera, False),
+            ("3d", is_3d, False),
+            ("bend", bend, True),
+            ("use_model_color", use_model_color, False),
+        )
+        for key, value, default in bool_fields:
+            if value is _MISSING:
+                continue
+            flag = bool(value)
+            if flag == default:
+                shape.pop(key, None)
+            else:
+                shape[key] = flag
+        if inflate is not _MISSING:
+            if isinstance(inflate, bool) or not isinstance(inflate, (int, float)) or not math.isfinite(float(inflate)):
+                raise ValueError("Shape inflate must be a finite number")
+            val = float(inflate)
+            if abs(val) < 1e-12:
+                shape.pop("inflate", None)
+            else:
+                shape["inflate"] = val
+
+    def effective_color(self, part_name: str, shape_index: int | None = None) -> dict[str, Any]:
+        """Resolve inherited color_blend, color_alpha, color_emissive, color_mix, color_mix_percent."""
+        chain = []
+        part, parent = self._find_part_entry(part_name)
+        chain.append(part)
+        while parent is not None:
+            chain.append(parent)
+            _unused, parent = self._find_part_entry(parent["name"])
+        nodes = list(reversed(chain))
+        if shape_index is not None:
+            _owner, shape = self._find_shape(part_name, shape_index)
+            nodes.append(shape)
+
+        blend = (1.0, 1.0, 1.0)
+        alpha = 1.0
+        emissive = 0.0
+        mix = (0.0, 0.0, 0.0)
+        mix_percent = 0.0
+        for node in nodes:
+            inherit = node.get("color_inherit", True) is not False
+            node_blend = model_geometry.parse_color(node.get("color_blend"), (1.0, 1.0, 1.0))
+            node_alpha = float(node.get("color_alpha", 1.0) if node.get("color_alpha") is not None else 1.0)
+            node_emissive = float(node.get("color_emissive", node.get("color_brightness", 0.0)) or 0.0)
+            node_mix = model_geometry.parse_color(node.get("color_mix"), (0.0, 0.0, 0.0))
+            node_mix_pct = float(node.get("color_mix_percent", 0.0) or 0.0)
+            if inherit:
+                blend = (blend[0] * node_blend[0], blend[1] * node_blend[1], blend[2] * node_blend[2])
+                alpha *= node_alpha
+                emissive = min(1.0, max(0.0, emissive + node_emissive))
+                mix = (min(1.0, mix[0] + node_mix[0]), min(1.0, mix[1] + node_mix[1]), min(1.0, mix[2] + node_mix[2]))
+                mix_percent = min(1.0, max(0.0, mix_percent + node_mix_pct))
+            else:
+                blend = node_blend
+                alpha = node_alpha
+                emissive = min(1.0, max(0.0, node_emissive))
+                mix = node_mix
+                mix_percent = min(1.0, max(0.0, node_mix_pct))
+        return {
+            "color_blend": blend,
+            "color_alpha": alpha,
+            "color_emissive": emissive,
+            "color_mix": mix,
+            "color_mix_percent": mix_percent,
+        }
 
     def validate(self) -> tuple[str, ...]:
         """Return structural validation errors without modifying the document."""
