@@ -108,7 +108,10 @@ def _image_alpha_sampler(img):
             return None
         px = np.asarray(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
         alpha = np.flipud(px[:, :, 3]).copy()
-        return lambda x, y, a=alpha, iw=w, ih=h: float(a[y, x]) if (0 <= x < iw and 0 <= y < ih) else 0.0
+        sampler = lambda x, y, a=alpha, iw=w, ih=h: float(a[y, x]) if (0 <= x < iw and 0 <= y < ih) else 0.0
+        # gen_plane_3d expects the source image dimensions as well as its
+        # pixel sampler so UV coordinates map to the correct texels.
+        return (w, h, sampler)
     except Exception:
         return None
 
