@@ -35,6 +35,9 @@ def _vector(value: Any, size: int, label: str) -> list[float]:
 
 def _walk_parts(parts: list[dict[str, Any]], parent: dict[str, Any] | None = None):
     for part in parts:
+        if not isinstance(part, dict):
+            yield part, parent
+            continue
         yield part, parent
         children = part.get("parts")
         if isinstance(children, list):
@@ -103,10 +106,10 @@ class ModelDocument:
 
     def save(self, path: str | os.PathLike | None = None, *, indent: int = 4) -> str:
         """Atomically save the model JSON; update source_path after success."""
-        destination = Path(path or self.source_path or "")
-        if not str(destination):
+        selected_path = path if path is not None else self.source_path
+        if selected_path is None or str(selected_path) == "":
             raise ValueError("A destination path is required to save this model")
-        destination = destination.expanduser().absolute()
+        destination = Path(selected_path).expanduser().absolute()
         destination.parent.mkdir(parents=True, exist_ok=True)
         payload = self.to_json(indent=indent)
         fd, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".tmp",
@@ -204,16 +207,17 @@ class ModelDocument:
         new_parent_part = None
         if new_parent is not None:
             new_parent_part, _ = self._find_part_entry(new_parent)
-            if any(item is part for item, _ in _walk_parts(new_parent_part.get("parts", []))):
+            if any(item is new_parent_part for item, _ in _walk_parts(part.get("parts", []))):
                 raise ValueError("Reparenting would create a hierarchy cycle")
         old_siblings = self._data["parts"] if old_parent is None else old_parent["parts"]
-        old_siblings.remove(part)
+        old_index = old_siblings.index(part)
+        old_siblings.pop(old_index)
         new_siblings = self._data["parts"] if new_parent_part is None else new_parent_part.setdefault("parts", [])
         if index is None:
             new_siblings.append(part)
         else:
             if not isinstance(index, int) or index < 0 or index > len(new_siblings):
-                old_siblings.append(part)
+                old_siblings.insert(old_index, part)
                 raise IndexError("Part insertion index is out of range")
             new_siblings.insert(index, part)
 
