@@ -291,7 +291,7 @@ class ModelDocument:
                       rotation: Any = _MISSING, scale: Any = _MISSING,
                       shape_index: int | None = None) -> None:
         if shape_index is None:
-            _parent, item = self._find_part_entry(target)
+            item, _parent = self._find_part_entry(target)
         else:
             _part, item = self._find_shape(target, shape_index)
         for key, value in (("position", position), ("rotation", rotation), ("scale", scale)):
