@@ -415,6 +415,12 @@ class BlenderSyncTests(unittest.TestCase):
         shape = part.shapes[0]
         self.assertTrue(shape.is3d, "fixture must parse as a Mine-imator 3D plane")
         self.assertEqual(shape.type, "plane")
+        self.assertEqual(shape.from_noscale, (0.0, 0.0, 0.0))
+        self.assertEqual(shape.to_noscale, (8.0, 1.0, 8.0))
+        self.assertEqual(shape.texture_size, (64.0, 32.0))
+        opaque_alpha = (64, 32, lambda _x, _y: 1.0)
+        direct_polys = self.mi_geometry.gen_plane_3d(shape, opaque_alpha)
+        self.assertGreater(len(direct_polys), 2, "geometry generator fixture: %r" % (shape.__dict__,))
         polys, texture_path = self.model_sync._build_shape_polys(shape, part, None)
         self.assertIsNone(texture_path)
         self.assertGreater(len(polys), 2)
