@@ -52,6 +52,7 @@ def _sync_editor(session):
         session.bend_enabled = bool(bend)
         session.bend_part = bend.get("part", "top")
         session.bend_offset = float(bend.get("offset", 0.0))
+        session.bend_size_custom = bend.get("size") is not None
         session.bend_size = float(bend.get("size") or 0.0)
         session.bend_axis = "".join(bend.get("axis", ["x"])) or "X"
         shapes = part.get("shapes", [])
@@ -109,6 +110,7 @@ class MIModelToolsSession(PropertyGroup):
     bend_enabled: BoolProperty(name="Enable bend", default=False)
     bend_part: EnumProperty(name="Bend side", items=tuple((v, v.title(), "") for v in ("top", "bottom", "front", "back", "left", "right")), default="top")
     bend_offset: FloatProperty(name="Offset", default=0.0)
+    bend_size_custom: BoolProperty(name="Custom size", default=False)
     bend_size: FloatProperty(name="Size", default=0.0, min=0.0)
     bend_axis: EnumProperty(name="Axis", items=tuple((v, v, "") for v in ("X", "Y", "Z", "XY", "XZ", "YZ", "XYZ")), default="X")
 
@@ -400,7 +402,7 @@ class MIModel_OT_apply_bend(Operator):
                 bend = {
                     "part": session.bend_part,
                     "offset": session.bend_offset,
-                    "size": session.bend_size,
+                    "size": session.bend_size if session.bend_size_custom else None,
                     "axis": list(session.bend_axis.lower()),
                 }
             document.set_bend(session.active_part, bend)
@@ -501,7 +503,9 @@ class MIModel_PT_tools(Panel):
         if session.bend_enabled:
             bend.prop(session, "bend_part")
             bend.prop(session, "bend_offset")
-            bend.prop(session, "bend_size")
+            bend.prop(session, "bend_size_custom")
+            if session.bend_size_custom:
+                bend.prop(session, "bend_size")
             bend.prop(session, "bend_axis")
         bend.operator("mi_model.apply_bend", icon="CHECKMARK")
 
